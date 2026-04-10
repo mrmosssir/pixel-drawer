@@ -1,0 +1,95 @@
+:root {
+  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  color-scheme: light dark;
+  color: rgba(255, 255, 255, 0.87);
+  background-color: #1e1e1e;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  display: flex;
+  place-items: center;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+#app {
+  width: 100vw;
+  height: 100vh;
+}
+
+.app-container {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+}
+
+.sidebar {
+  width: 220px;
+  background-color: #2d2d2d;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-right: 1px solid #3d3d3d;
+  box-shadow: 2px 0 10px rgba(0,0,0,0.5);
+  z-index: 10;
+}
+
+.sidebar button {
+  background-color: #3d3d3d;
+  color: white;
+  border: none;
+  padding: 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.2s;
+  font-size: 14px;
+}
+
+.sidebar button:hover {
+  background-color: #4d4d4d;
+}
+
+.sidebar button.active {
+  background-color: #007aff;
+  box-shadow: 0 0 8px rgba(0,122,255,0.5);
+}
+
+.canvas-area {
+  flex: 1;
+  background-color: #1a1a1a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+canvas {
+  background-color: #cccccc;
+  image-rendering: pixelated;
+  box-shadow: 0 0 30px rgba(0,0,0,0.8);
+  display: block;
+}
+
+.info {
+  margin-top: auto;
+  font-size: 12px;
+  color: #888;
+  padding-top: 20px;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid #444;
+  margin: 8px 0;
+  width: 100%;
+}
