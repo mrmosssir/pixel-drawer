@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref } from 'vue';
 
 const props = defineProps<{
   onOpen: () => void;
@@ -9,163 +9,128 @@ const props = defineProps<{
   onRedo: () => void;
   onShowResize: () => void;
   onShowImport: () => void;
+  onShowNew: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  hasCanvas: boolean;
 }>();
 
-const activeDropdown = ref<string | null>(null);
+const activeMenu = ref<string | null>(null);
 
-const toggleDropdown = (name: string) => {
-  activeDropdown.value = activeDropdown.value === name ? null : name;
+const toggleMenu = (menu: string) => {
+  if (activeMenu.value === menu) activeMenu.value = null;
+  else activeMenu.value = menu;
 };
 
-onMounted(() => {
-  window.addEventListener('click', (e) => {
-    if (!(e.target as HTMLElement).closest('.menu-title')) {
-      activeDropdown.value = null;
-    }
-  });
-});
+const closeMenus = () => {
+  activeMenu.value = null;
+};
 </script>
 
 <template>
-  <header class="top-bar">
-    <div class="brand">PD</div>
-    <div class="menu-bar">
+  <nav class="top-bar" @mouseleave="closeMenus">
+    <div class="menu-container">
       <!-- File Menu -->
-      <div class="menu-group">
-        <div 
-          class="menu-title" 
-          :class="{ active: activeDropdown === 'file' }"
-          @click.stop="toggleDropdown('file')"
-        >
-          File
-        </div>
-        <div v-if="activeDropdown === 'file'" class="dropdown">
-          <div class="menu-item" @click="onOpen">
-            <span class="label">Open...</span>
-            <span class="shortcut">⌘O</span>
+      <div class="menu-group" :class="{ active: activeMenu === 'file' }">
+        <button class="menu-trigger" @click="toggleMenu('file')">File</button>
+        <div class="dropdown" v-if="activeMenu === 'file'">
+          <div class="menu-item" @click="onShowNew(); closeMenus()">
+            <span class="label">New Canvas...</span>
+            <span class="shortcut">Cmd+N</span>
           </div>
-          <div class="menu-item" @click="onShowImport">
+          <div class="menu-item" @click="onOpen(); closeMenus()">
+            <span class="label">Open...</span>
+            <span class="shortcut">Cmd+O</span>
+          </div>
+          <div class="menu-item" :class="{ disabled: !hasCanvas }" @click="hasCanvas && onShowImport(); closeMenus()">
             <span class="label">Import Image as Pixel Art...</span>
           </div>
-          <div class="menu-item" @click="onSave">
+          <div class="separator"></div>
+          <div class="menu-item" :class="{ disabled: !hasCanvas }" @click="hasCanvas && onSave(); closeMenus()">
             <span class="label">Save</span>
-            <span class="shortcut">⌘S</span>
+            <span class="shortcut">Cmd+S</span>
           </div>
-          <hr />
-          <div class="menu-item" @click="onShowResize">
+          <div class="separator"></div>
+          <div class="menu-item" :class="{ disabled: !hasCanvas }" @click="hasCanvas && onShowResize(); closeMenus()">
             <span class="label">Canvas Size...</span>
           </div>
-          <hr />
-          <div class="menu-item" @click="onExport">
+          <div class="separator"></div>
+          <div class="menu-item" :class="{ disabled: !hasCanvas }" @click="hasCanvas && onExport(); closeMenus()">
             <span class="label">Export PNG...</span>
-            <span class="shortcut">⌘E</span>
+            <span class="shortcut">Cmd+E</span>
           </div>
         </div>
       </div>
 
       <!-- Edit Menu -->
-      <div class="menu-group">
-        <div 
-          class="menu-title" 
-          :class="{ active: activeDropdown === 'edit' }"
-          @click.stop="toggleDropdown('edit')"
-        >
-          Edit
-        </div>
-        <div v-if="activeDropdown === 'edit'" class="dropdown">
-          <div class="menu-item" :class="{ disabled: !canUndo }" @click="canUndo && onUndo()">
+      <div class="menu-group" :class="{ active: activeMenu === 'edit' }">
+        <button class="menu-trigger" @click="toggleMenu('edit')">Edit</button>
+        <div class="dropdown" v-if="activeMenu === 'edit'">
+          <div class="menu-item" :class="{ disabled: !canUndo }" @click="canUndo && onUndo(); closeMenus()">
             <span class="label">Undo</span>
-            <span class="shortcut">⌘Z</span>
+            <span class="shortcut">Cmd+Z</span>
           </div>
-          <div class="menu-item" :class="{ disabled: !canRedo }" @click="canRedo && onRedo()">
+          <div class="menu-item" :class="{ disabled: !canRedo }" @click="canRedo && onRedo(); closeMenus()">
             <span class="label">Redo</span>
-            <span class="shortcut">⇧⌘Z</span>
+            <span class="shortcut">Shift+Cmd+Z</span>
           </div>
         </div>
-      </div>
-
-      <div class="menu-group">
-        <div class="menu-title">View</div>
       </div>
     </div>
-  </header>
+
+    <div class="title">Pixel Drawer</div>
+    <div class="window-controls"></div>
+  </nav>
 </template>
 
 <style scoped>
 .top-bar {
   height: 32px;
   background-color: #2d2d2d;
-  border-bottom: 1px solid #1a1a1a;
   display: flex;
   align-items: center;
-  padding: 0 10px;
-  z-index: 100;
+  justify-content: space-between;
+  padding: 0 12px;
+  border-bottom: 1px solid #1a1a1a;
+  z-index: 1000;
 }
-.brand {
-  font-weight: 900;
-  color: #007aff;
-  font-size: 14px;
-  margin-right: 15px;
-}
-.menu-bar {
-  display: flex;
-  height: 100%;
-}
-.menu-group {
-  position: relative;
-  height: 100%;
-}
-.menu-title {
+.menu-container { display: flex; height: 100%; }
+.menu-group { position: relative; height: 100%; }
+.menu-trigger {
+  background: none;
+  border: none;
   color: #ccc;
   padding: 0 12px;
   height: 100%;
-  display: flex;
-  align-items: center;
-  font-size: 12px;
-  cursor: default;
+  font-size: 13px;
+  cursor: pointer;
 }
-.menu-title:hover, .menu-title.active {
-  background-color: #3d3d3d;
-  color: white;
-}
+.menu-trigger:hover, .menu-group.active .menu-trigger { background-color: #3d3d3d; color: white; }
+
 .dropdown {
   position: absolute;
   top: 100%;
   left: 0;
   background-color: #2d2d2d;
   border: 1px solid #1a1a1a;
+  border-top: none;
+  min-width: 220px;
   box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-  min-width: 180px;
   padding: 4px 0;
-  border-radius: 0 0 4px 4px;
 }
 .menu-item {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  padding: 6px 15px;
-  color: #ddd;
-  font-size: 12px;
-  cursor: default;
+  padding: 6px 16px;
+  font-size: 13px;
+  color: #ccc;
+  cursor: pointer;
 }
-.menu-item:not(.disabled):hover {
-  background-color: #007aff;
-  color: white;
-}
-.menu-item.disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
-}
-.menu-item .shortcut {
-  font-size: 10px;
-  opacity: 0.5;
-  margin-left: 20px;
-}
-hr {
-  border: 0;
-  border-top: 1px solid #444;
-  margin: 4px 0;
-}
+.menu-item:hover { background-color: #007aff; color: white; }
+.menu-item.disabled { color: #555; cursor: default; }
+.menu-item.disabled:hover { background: none; }
+.shortcut { color: #666; margin-left: 20px; }
+.menu-item:hover .shortcut { color: #cce5ff; }
+.separator { height: 1px; background-color: #1a1a1a; margin: 4px 0; }
+.title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 12px; color: #888; pointer-events: none; }
 </style>

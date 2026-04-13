@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { ask } from '@tauri-apps/plugin-dialog';
 import { useEditor } from './composables/useEditor';
 import TopBar from './components/TopBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import CanvasArea from './components/CanvasArea.vue';
 import ResizeModal from './components/ResizeModal.vue';
 import ImportModal from './components/ImportModal.vue';
+import NewFileModal from './components/NewFileModal.vue';
+
+console.log("[App] Script Setup start");
 
 const {
   canvasData,
+  isDirty,
   activeLayerId,
-  activeLayerIndex,
-  activeLayer,
   currentColor,
   currentTool,
   zoom,
@@ -30,6 +33,7 @@ const {
   redo,
   floodFill,
   resizeCanvas,
+  newCanvas,
   addLayer,
   removeLayer,
   toggleLayerVisibility,
@@ -47,18 +51,86 @@ const {
 
 const showResizeModal = ref(false);
 const showImportModal = ref(false);
+const showNewFileModal = ref(false);
 
-let unlistenOpen: UnlistenFn, unlistenSave: UnlistenFn, unlistenExport: UnlistenFn, unlistenResize: UnlistenFn, unlistenImport: UnlistenFn;
+let unlistenNew: UnlistenFn, unlistenOpen: UnlistenFn, unlistenSave: UnlistenFn, unlistenExport: UnlistenFn, unlistenResize: UnlistenFn, unlistenImport: UnlistenFn;
+
+/**
+ * 核心安全檢查 - 使用 Native Dialog 確保在 macOS 系統選單觸發時不會自動關閉
+ */
+const safeProceed = async (): Promise<boolean> => {
+  console.log("[App] safeProceed check. isDirty:", isDirty.value);
+  if (!canvasData.value || !isDirty.value) {
+    return true;
+  }
+
+  try {
+    const proceed = await ask(
+      "目前的檔案尚未儲存，繼續操作將會遺失所有未儲存的變更。確定要繼續嗎？",
+      { title: "Pixel Drawer", kind: "warning", okLabel: "確定 (Discard)", cancelLabel: "取消" }
+    );
+    return proceed;
+  } catch (e) {
+    console.error("[App] Native Dialog error:", e);
+    return window.confirm("目前的檔案尚未儲存，確定要放棄變更嗎？");
+  }
+};
+
+const handleNewMenu = async () => {
+  if (await safeProceed()) {
+    showNewFileModal.value = true;
+  }
+};
+
+const handleOpenMenu = async () => {
+  if (await safeProceed()) {
+    await openFile();
+  }
+};
+
+const handleImportMenu = async () => {
+  if (await safeProceed()) {
+    showImportModal.value = true;
+  }
+};
+
+const handleNewCanvas = (width: number, height: number, pixelScale: number) => {
+  newCanvas(width, height, pixelScale);
+  showNewFileModal.value = false;
+};
+
+const handleImport = async (width: number, height: number, pixelScale: number) => {
+  const success = await importImage(width, height, pixelScale);
+  if (success) {
+    showImportModal.value = false;
+  }
+};
 
 const onKeyDown = (e: KeyboardEvent) => {
   const isCtrl = e.metaKey || e.ctrlKey;
+  
+  if (isCtrl && e.key === 'n') {
+    e.preventDefault();
+    handleNewMenu();
+  }
+  if (isCtrl && e.key === 'o') {
+    e.preventDefault();
+    handleOpenMenu();
+  }
+  
+  if (!canvasData.value) return;
+
   if (isCtrl && e.key === 'z') {
-    if (e.shiftKey) redo();
-    else undo();
+    e.preventDefault();
+    if (e.shiftKey) redo(); else undo();
   }
   if (isCtrl && (e.key === 's' || e.key === 'S')) {
     e.preventDefault();
     saveFile();
+  }
+  if (isCtrl && (e.key === 'e' || e.key === 'E')) {
+    e.preventDefault();
+    exportImage();
   }
   if (isCtrl && (e.key === 'c' || e.key === 'C')) {
     copySelection();
@@ -71,6 +143,7 @@ const onKeyDown = (e: KeyboardEvent) => {
   if (e.key === 'Backspace' || e.key === 'Delete') {
     deleteSelectedPixels();
   }
+  
   if (e.key === 'b') currentTool.value = 'brush';
   if (e.key === 'e') currentTool.value = 'eraser';
   if (e.key === 'g') currentTool.value = 'bucket';
@@ -85,60 +158,53 @@ const onKeyDown = (e: KeyboardEvent) => {
   if (e.key === 'r') {
     if (currentTool.value === 'selection' && selectionRect.value) rotateSelection();
   }
-  if (e.key === 'Escape') selectionRect.value = null;
-};
-
-const handleResize = (width: number, height: number) => {
-  resizeCanvas(width, height);
-  showResizeModal.value = false;
-};
-
-const handleImport = async (width: number, height: number) => {
-  await importImage(width, height);
-  showImportModal.value = false;
+  if (e.key === 'Escape') {
+    selectionRect.value = null;
+  }
 };
 
 onMounted(async () => {
   await checkOS();
-  saveHistory();
-
-  // Listen for native macOS menu events
-  unlistenOpen = await listen('menu-open', openFile);
+  
+  unlistenNew = await listen('menu-new', handleNewMenu);
+  unlistenOpen = await listen('menu-open', handleOpenMenu);
   unlistenSave = await listen('menu-save', saveFile);
   unlistenExport = await listen('menu-export', exportImage);
-  unlistenResize = await listen('menu-resize', () => {
-    showResizeModal.value = true;
+  unlistenResize = await listen('menu-resize', () => { 
+    if (canvasData.value) showResizeModal.value = true; 
   });
-  unlistenImport = await listen('menu-import', () => {
-    showImportModal.value = true;
-  });
+  unlistenImport = await listen('menu-import', handleImportMenu);
 
   window.addEventListener('keydown', onKeyDown);
 });
 
 onUnmounted(() => {
+  if (unlistenNew) unlistenNew();
   if (unlistenOpen) unlistenOpen();
   if (unlistenSave) unlistenSave();
   if (unlistenExport) unlistenExport();
   if (unlistenResize) unlistenResize();
   if (unlistenImport) unlistenImport();
+  window.removeEventListener('keydown', onKeyDown);
 });
 </script>
 
 <template>
   <div class="layout">
-    <!-- Hide TopBar on macOS to use system menu -->
+    <!-- macOS 不顯示 TopBar -->
     <TopBar 
       v-if="!isMacOS"
-      :onOpen="openFile" 
+      :onOpen="handleOpenMenu" 
       :onSave="saveFile" 
       :onExport="exportImage"
       :onUndo="undo"
       :onRedo="redo"
-      :onShowResize="() => showResizeModal = true"
-      :onShowImport="() => showImportModal = true"
+      :onShowResize="() => { if (canvasData) showResizeModal = true; }"
+      :onShowImport="handleImportMenu"
+      :onShowNew="handleNewMenu"
       :canUndo="canUndo()"
       :canRedo="canRedo()"
+      :hasCanvas="!!canvasData"
     />
 
     <div class="app-container" :class="{ 'no-top-bar': isMacOS }">
@@ -148,9 +214,9 @@ onUnmounted(() => {
         v-model:activeLayerId="activeLayerId"
         v-model:selectionRect="selectionRect"
         :zoom="zoom"
-        :width="canvasData.width"
-        :height="canvasData.height"
-        :layers="canvasData.layers"
+        :width="canvasData?.width ?? 0"
+        :height="canvasData?.height ?? 0"
+        :layers="canvasData?.layers ?? []"
         :onAddLayer="addLayer"
         :onRemoveLayer="removeLayer"
         :onToggleVisibility="toggleLayerVisibility"
@@ -160,9 +226,11 @@ onUnmounted(() => {
         :onFlipSelection="flipSelection"
         :onRotateSelection="rotateSelection"
         :onClearLayer="clearActiveLayer"
+        :disabled="!canvasData"
       />
 
       <CanvasArea 
+        v-if="canvasData"
         v-model:canvasData="canvasData"
         v-model:pan="pan"
         v-model:zoom="zoom"
@@ -176,41 +244,37 @@ onUnmounted(() => {
         :onPaste="pasteSelection"
         :onDelete="deleteSelectedPixels"
       />
+      <div v-else class="empty-canvas-placeholder"></div>
     </div>
 
     <!-- Modals -->
-    <ResizeModal 
-      v-if="showResizeModal"
-      :currentWidth="canvasData.width"
-      :currentHeight="canvasData.height"
-      @close="showResizeModal = false"
-      @resize="handleResize"
-    />
-
-    <ImportModal 
-      v-if="showImportModal"
-      @close="showImportModal = false"
-      @import="handleImport"
-    />
+    <NewFileModal v-if="showNewFileModal" @close="showNewFileModal = false" @create="handleNewCanvas" />
+    <ResizeModal v-if="showResizeModal && canvasData" :currentWidth="canvasData.width" :currentHeight="canvasData.height" @close="showResizeModal = false" @resize="resizeCanvas" />
+    <ImportModal v-if="showImportModal" @close="showImportModal = false" @import="handleImport" />
   </div>
 </template>
 
 <style>
-.layout {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  width: 100vw;
-  background-color: #1e1e1e;
-  user-select: none;
+.layout { 
+  display: flex; 
+  flex-direction: column; 
+  height: 100vh; 
+  width: 100vw; 
+  background-color: #1e1e1e; 
+  user-select: none; 
 }
-.app-container {
-  display: flex;
+.app-container { 
+  display: flex; 
+  flex: 1; 
+  overflow: hidden; 
+}
+/* macOS 沒有 TopBar 時填滿高度 */
+.app-container.no-top-bar { 
+  height: 100vh; 
+}
+
+.empty-canvas-placeholder {
   flex: 1;
-  overflow: hidden;
-}
-/* Adjust layout when system menu is used */
-.app-container.no-top-bar {
-  height: 100vh;
+  background-color: #1a1a1a;
 }
 </style>

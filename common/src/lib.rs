@@ -49,21 +49,23 @@ impl Layer {
 pub struct Canvas {
     pub width: usize,
     pub height: usize,
+    pub pixel_scale: usize,
     pub layers: Vec<Layer>,
 }
 
 impl Default for Canvas {
     fn default() -> Self {
-        Self::new(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+        Self::new(DEFAULT_WIDTH, DEFAULT_HEIGHT, 10)
     }
 }
 
 impl Canvas {
-    pub fn new(width: usize, height: usize) -> Self {
+    pub fn new(width: usize, height: usize, pixel_scale: usize) -> Self {
         let first_layer = Layer::new("layer-1".to_string(), "Layer 1".to_string(), width, height);
         Self {
             width,
             height,
+            pixel_scale,
             layers: vec![first_layer],
         }
     }

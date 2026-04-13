@@ -16,6 +16,7 @@ export interface Layer {
 export interface CanvasData {
   width: number;
   height: number;
+  pixelScale: number;
   layers: Layer[];
 }
 

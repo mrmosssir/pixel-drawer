@@ -3,21 +3,10 @@ import { invoke } from '@tauri-apps/api/core';
 import type { CanvasData, PixelColor, Tool, Layer, SelectionRect, ClipboardData } from '../types';
 
 export function useEditor() {
-  const canvasData = ref<CanvasData>({
-    width: 32,
-    height: 32,
-    layers: [
-      {
-        id: 'layer-1',
-        name: 'Layer 1',
-        visible: true,
-        locked: false,
-        pixels: Array(32 * 32).fill({ r: 0, g: 0, b: 0, a: 0 })
-      }
-    ]
-  });
+  const canvasData = ref<CanvasData | null>(null);
+  const isDirty = ref(false);
 
-  const activeLayerId = ref('layer-1');
+  const activeLayerId = ref('');
   const selectionRect = ref<SelectionRect | null>(null);
   const clipboard = ref<ClipboardData | null>(null);
   const currentColor = ref('#000000');
@@ -32,48 +21,56 @@ export function useEditor() {
   const MAX_HISTORY = 50;
 
   const activeLayerIndex = computed(() => {
+    if (!canvasData.value) return -1;
     return canvasData.value.layers.findIndex(l => l.id === activeLayerId.value);
   });
 
   const activeLayer = computed(() => {
+    if (!canvasData.value || activeLayerIndex.value === -1) return null;
     return canvasData.value.layers[activeLayerIndex.value];
   });
 
   const saveHistory = () => {
-    const snapshot = JSON.stringify({
-      layers: canvasData.value.layers,
-      activeLayerId: activeLayerId.value,
-      selectionRect: selectionRect.value
-    });
-    if (historyIndex.value < history.value.length - 1) {
-      history.value = history.value.slice(0, historyIndex.value + 1);
-    }
-    history.value.push(snapshot);
-    if (history.value.length > MAX_HISTORY) {
-      history.value.shift();
-    } else {
-      historyIndex.value++;
+    if (!canvasData.value) return;
+    try {
+      const snapshot = JSON.stringify({
+        layers: canvasData.value.layers,
+        activeLayerId: activeLayerId.value,
+        selectionRect: selectionRect.value
+      });
+      if (historyIndex.value < history.value.length - 1) {
+        history.value = history.value.slice(0, historyIndex.value + 1);
+      }
+      history.value.push(snapshot);
+      if (history.value.length > MAX_HISTORY) {
+        history.value.shift();
+      } else {
+        historyIndex.value++;
+      }
+      isDirty.value = true;
+    } catch (e) {
+      console.error("History snapshot error:", e);
     }
   };
 
   const undo = () => {
-    if (historyIndex.value > 0) {
-      historyIndex.value--;
-      const state = JSON.parse(history.value[historyIndex.value]);
-      canvasData.value.layers = state.layers;
-      activeLayerId.value = state.activeLayerId;
-      selectionRect.value = state.selectionRect || null;
-    }
+    if (!canvasData.value || historyIndex.value <= 0) return;
+    historyIndex.value--;
+    const state = JSON.parse(history.value[historyIndex.value]);
+    canvasData.value.layers = state.layers;
+    activeLayerId.value = state.activeLayerId;
+    selectionRect.value = state.selectionRect || null;
+    isDirty.value = true;
   };
 
   const redo = () => {
-    if (historyIndex.value < history.value.length - 1) {
-      historyIndex.value++;
-      const state = JSON.parse(history.value[historyIndex.value]);
-      canvasData.value.layers = state.layers;
-      activeLayerId.value = state.activeLayerId;
-      selectionRect.value = state.selectionRect || null;
-    }
+    if (!canvasData.value || historyIndex.value >= history.value.length - 1) return;
+    historyIndex.value++;
+    const state = JSON.parse(history.value[historyIndex.value]);
+    canvasData.value.layers = state.layers;
+    activeLayerId.value = state.activeLayerId;
+    selectionRect.value = state.selectionRect || null;
+    isDirty.value = true;
   };
 
   const hexToRgba = (hex: string): PixelColor => {
@@ -88,7 +85,7 @@ export function useEditor() {
   };
 
   const floodFill = (startX: number, startY: number) => {
-    if (!activeLayer.value || activeLayer.value.locked || !activeLayer.value.visible) return;
+    if (!canvasData.value || !activeLayer.value || activeLayer.value.locked || !activeLayer.value.visible) return;
 
     const width = canvasData.value.width;
     const height = canvasData.value.height;
@@ -124,6 +121,7 @@ export function useEditor() {
   };
 
   const resizeCanvas = (newWidth: number, newHeight: number) => {
+    if (!canvasData.value) return;
     const oldWidth = canvasData.value.width;
     const oldHeight = canvasData.value.height;
     
@@ -138,6 +136,7 @@ export function useEditor() {
     });
 
     canvasData.value = {
+      ...canvasData.value,
       width: newWidth,
       height: newHeight,
       layers: newLayers
@@ -146,7 +145,34 @@ export function useEditor() {
     saveHistory();
   };
 
+  const newCanvas = (width: number, height: number, pixelScale: number) => {
+    const id = 'layer-1';
+    canvasData.value = {
+      width,
+      height,
+      pixelScale,
+      layers: [
+        {
+          id,
+          name: 'Layer 1',
+          visible: true,
+          locked: false,
+          pixels: Array(width * height).fill({ r: 0, g: 0, b: 0, a: 0 })
+        }
+      ]
+    };
+    activeLayerId.value = id;
+    history.value = [];
+    historyIndex.value = -1;
+    zoom.value = 1.0;
+    pan.value = { x: 0, y: 0 };
+    isDirty.value = false;
+    saveHistory();
+    isDirty.value = false; // Reset after initial saveHistory
+  };
+
   const addLayer = () => {
+    if (!canvasData.value) return;
     const id = `layer-${Date.now()}`;
     const newLayer: Layer = {
       id,
@@ -161,7 +187,7 @@ export function useEditor() {
   };
 
   const removeLayer = (id: string) => {
-    if (canvasData.value.layers.length <= 1) return;
+    if (!canvasData.value || canvasData.value.layers.length <= 1) return;
     const index = canvasData.value.layers.findIndex(l => l.id === id);
     if (index !== -1) {
       canvasData.value.layers.splice(index, 1);
@@ -173,6 +199,7 @@ export function useEditor() {
   };
 
   const toggleLayerVisibility = (id: string) => {
+    if (!canvasData.value) return;
     const layer = canvasData.value.layers.find(l => l.id === id);
     if (layer) {
       layer.visible = !layer.visible;
@@ -181,6 +208,7 @@ export function useEditor() {
   };
 
   const toggleLayerLock = (id: string) => {
+    if (!canvasData.value) return;
     const layer = canvasData.value.layers.find(l => l.id === id);
     if (layer) {
       layer.locked = !layer.locked;
@@ -189,7 +217,7 @@ export function useEditor() {
   };
 
   const moveLayer = (fromIndex: number, toIndex: number) => {
-    if (toIndex < 0 || toIndex >= canvasData.value.layers.length) return;
+    if (!canvasData.value || toIndex < 0 || toIndex >= canvasData.value.layers.length) return;
     const layers = [...canvasData.value.layers];
     const [movedLayer] = layers.splice(fromIndex, 1);
     layers.splice(toIndex, 0, movedLayer);
@@ -198,6 +226,7 @@ export function useEditor() {
   };
 
   const moveLayerUp = (id: string) => {
+    if (!canvasData.value) return;
     const index = canvasData.value.layers.findIndex(l => l.id === id);
     if (index < canvasData.value.layers.length - 1) {
       moveLayer(index, index + 1);
@@ -205,6 +234,7 @@ export function useEditor() {
   };
 
   const moveLayerDown = (id: string) => {
+    if (!canvasData.value) return;
     const index = canvasData.value.layers.findIndex(l => l.id === id);
     if (index > 0) {
       moveLayer(index, index - 1);
@@ -212,7 +242,7 @@ export function useEditor() {
   };
 
   const copySelection = () => {
-    if (!selectionRect.value || !activeLayer.value) return;
+    if (!canvasData.value || !selectionRect.value || !activeLayer.value) return;
     
     const { x, y, width, height } = selectionRect.value;
     const canvasW = canvasData.value.width;
@@ -232,7 +262,7 @@ export function useEditor() {
   };
 
   const deleteSelectedPixels = () => {
-    if (!selectionRect.value || !activeLayer.value || activeLayer.value.locked) return;
+    if (!canvasData.value || !selectionRect.value || !activeLayer.value || activeLayer.value.locked) return;
     
     const { x, y, width, height } = selectionRect.value;
     const canvasW = canvasData.value.width;
@@ -259,7 +289,7 @@ export function useEditor() {
   };
 
   const pasteSelection = (targetX: number, targetY: number) => {
-    if (!clipboard.value || !activeLayer.value || activeLayer.value.locked) return;
+    if (!canvasData.value || !clipboard.value || !activeLayer.value || activeLayer.value.locked) return;
     
     const canvasW = canvasData.value.width;
     const canvasH = canvasData.value.height;
@@ -291,7 +321,7 @@ export function useEditor() {
   };
 
   const clearActiveLayer = () => {
-    if (activeLayerIndex.value === -1) return;
+    if (!canvasData.value || activeLayerIndex.value === -1) return;
     const layer = canvasData.value.layers[activeLayerIndex.value];
     if (!layer || layer.locked) return;
     
@@ -301,28 +331,12 @@ export function useEditor() {
   };
 
   const flipSelection = (direction: 'horizontal' | 'vertical') => {
-    if (!selectionRect.value || !activeLayer.value || activeLayer.value.locked) return;
+    if (!canvasData.value || !selectionRect.value || !activeLayer.value || activeLayer.value.locked) return;
     
     const { x, y, width, height } = selectionRect.value;
     const canvasW = canvasData.value.width;
     const newPixels = [...activeLayer.value.pixels];
     
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        const srcX = x + px;
-        const srcY = y + py;
-        const targetX = direction === 'horizontal' ? x + (width - 1 - px) : srcX;
-        const targetY = direction === 'vertical' ? y + (height - 1 - py) : srcY;
-        
-        const srcIdx = srcY * canvasW + srcX;
-        const targetIdx = targetY * canvasW + targetX;
-        
-        // We need to use a temporary copy for the selection area to flip correctly
-        // but for simplicity, we'll just extract the selection first
-      }
-    }
-
-    // Better implementation: extract, flip, then paste back
     const extracted: PixelColor[] = [];
     for (let py = 0; py < height; py++) {
       for (let px = 0; px < width; px++) {
@@ -350,13 +364,12 @@ export function useEditor() {
   };
 
   const rotateSelection = () => {
-    if (!selectionRect.value || !activeLayer.value || activeLayer.value.locked) return;
+    if (!canvasData.value || !selectionRect.value || !activeLayer.value || activeLayer.value.locked) return;
     
     const { x, y, width, height } = selectionRect.value;
     const canvasW = canvasData.value.width;
     const newPixels = [...activeLayer.value.pixels];
 
-    // 1. Extract
     const extracted: PixelColor[] = [];
     for (let py = 0; py < height; py++) {
       for (let px = 0; px < width; px++) {
@@ -364,14 +377,12 @@ export function useEditor() {
       }
     }
 
-    // 2. Clear original area (since size might change)
     for (let py = 0; py < height; py++) {
       for (let px = 0; px < width; px++) {
         newPixels[(y + py) * canvasW + (x + px)] = { r: 0, g: 0, b: 0, a: 0 };
       }
     }
 
-    // 3. Rotate (90 deg clockwise: new_x = height-1-old_y, new_y = old_x)
     const newW = height;
     const newH = width;
     const rotated: PixelColor[] = Array(newW * newH);
@@ -383,7 +394,6 @@ export function useEditor() {
       }
     }
 
-    // 4. Paste back (keeping top-left anchor)
     for (let py = 0; py < newH; py++) {
       for (let px = 0; px < newW; px++) {
         const tx = x + px;
@@ -402,46 +412,72 @@ export function useEditor() {
   const openFile = async () => {
     try {
       const res = await invoke<CanvasData>('open_file');
-      canvasData.value = res;
-      activeLayerId.value = res.layers[res.layers.length - 1].id;
-      zoom.value = 1.0;
-      pan.value = { x: 0, y: 0 };
-      history.value = [];
-      historyIndex.value = -1;
-      saveHistory();
+      if (res) {
+        canvasData.value = res;
+        activeLayerId.value = res.layers[res.layers.length - 1].id;
+        zoom.value = 1.0;
+        pan.value = { x: 0, y: 0 };
+        history.value = [];
+        historyIndex.value = -1;
+        isDirty.value = false;
+        saveHistory();
+        isDirty.value = false;
+        return true;
+      }
+      return false;
     } catch (e) {
-      console.error(e);
+      console.error("Open error:", e);
+      return false;
     }
   };
 
   const saveFile = async () => {
+    if (!canvasData.value) return false;
     try {
-      await invoke('save_file', { canvas: canvasData.value });
+      const res = await invoke<string>('save_file', { canvas: canvasData.value });
+      if (res) {
+        isDirty.value = false;
+        return true;
+      }
+      return false;
     } catch (e) {
-      console.error(e);
+      console.error("Save error:", e);
+      return false;
     }
   };
 
   const exportImage = async () => {
+    if (!canvasData.value) return;
     try {
       await invoke('export_image', { canvas: canvasData.value });
     } catch (e) {
-      console.error(e);
+      console.error("Export error:", e);
     }
   };
 
-  const importImage = async (width: number, height: number) => {
+  const importImage = async (width: number, height: number, pixelScale: number) => {
     try {
-      const res = await invoke<CanvasData>('import_image', { targetWidth: width, targetHeight: height });
-      canvasData.value = res;
-      activeLayerId.value = res.layers[0].id;
-      zoom.value = 1.0;
-      pan.value = { x: 0, y: 0 };
-      history.value = [];
-      historyIndex.value = -1;
-      saveHistory();
+      const res = await invoke<CanvasData>('import_image', { 
+        targetWidth: width, 
+        targetHeight: height,
+        pixelScale: pixelScale
+      });
+      if (res) {
+        canvasData.value = res;
+        activeLayerId.value = res.layers[0].id;
+        zoom.value = 1.0;
+        pan.value = { x: 0, y: 0 };
+        history.value = [];
+        historyIndex.value = -1;
+        isDirty.value = false;
+        saveHistory();
+        isDirty.value = false;
+        return true;
+      }
+      return false;
     } catch (e) {
-      console.error(e);
+      console.error("Import error:", e);
+      return false;
     }
   };
 
@@ -455,6 +491,7 @@ export function useEditor() {
 
   return {
     canvasData,
+    isDirty,
     activeLayerId,
     activeLayerIndex,
     activeLayer,
@@ -478,6 +515,7 @@ export function useEditor() {
     redo,
     floodFill,
     resizeCanvas,
+    newCanvas,
     addLayer,
     removeLayer,
     toggleLayerVisibility,

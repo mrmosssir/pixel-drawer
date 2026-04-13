@@ -19,6 +19,7 @@ const props = defineProps<{
   onFlipSelection: (dir: 'horizontal' | 'vertical') => void;
   onRotateSelection: () => void;
   onClearLayer: () => void;
+  disabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -30,63 +31,63 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" :class="{ 'is-disabled': disabled }">
     <div class="section">
       <label class="section-label">Tools</label>
       <div class="tool-grid">
         <button 
           title="Brush (B)"
           :class="{ active: currentTool === 'brush' }" 
-          @click="emit('update:currentTool', 'brush')"
+          @click="!disabled && emit('update:currentTool', 'brush')"
         >
           <i class="fas fa-paint-brush"></i>
         </button>
         <button 
           title="Eraser (E)"
           :class="{ active: currentTool === 'eraser' }" 
-          @click="emit('update:currentTool', 'eraser')"
+          @click="!disabled && emit('update:currentTool', 'eraser')"
         >
           <i class="fas fa-eraser"></i>
         </button>
         <button 
           title="Bucket (G)"
           :class="{ active: currentTool === 'bucket' }" 
-          @click="emit('update:currentTool', 'bucket')"
+          @click="!disabled && emit('update:currentTool', 'bucket')"
         >
           <i class="fas fa-fill-drip"></i>
         </button>
         <button 
           title="Hand (H)"
           :class="{ active: currentTool === 'hand' }" 
-          @click="emit('update:currentTool', 'hand')"
+          @click="!disabled && emit('update:currentTool', 'hand')"
         >
           <i class="fas fa-hand"></i>
         </button>
         <button 
           title="Line"
           :class="{ active: currentTool === 'line' }" 
-          @click="emit('update:currentTool', 'line')"
+          @click="!disabled && emit('update:currentTool', 'line')"
         >
           <i class="fas fa-slash"></i>
         </button>
         <button 
           title="Rectangle"
           :class="{ active: currentTool === 'rectangle' }" 
-          @click="emit('update:currentTool', 'rectangle')"
+          @click="!disabled && emit('update:currentTool', 'rectangle')"
         >
           <i class="far fa-square"></i>
         </button>
         <button 
           title="Ellipse"
           :class="{ active: currentTool === 'ellipse' }" 
-          @click="emit('update:currentTool', 'ellipse')"
+          @click="!disabled && emit('update:currentTool', 'ellipse')"
         >
           <i class="far fa-circle"></i>
         </button>
         <button 
           title="Selection (M)"
           :class="{ active: currentTool === 'selection' }" 
-          @click="emit('update:currentTool', 'selection')"
+          @click="!disabled && emit('update:currentTool', 'selection')"
         >
           <i class="fas fa-vector-square"></i>
         </button>
@@ -117,7 +118,8 @@ const emit = defineEmits<{
         <input 
           type="color" 
           :value="currentColor" 
-          @input="e => emit('update:currentColor', (e.target as HTMLInputElement).value)" 
+          @input="e => !disabled && emit('update:currentColor', (e.target as HTMLInputElement).value)" 
+          :disabled="disabled"
         />
         <span class="color-hex">{{ currentColor.toUpperCase() }}</span>
       </div>
@@ -134,12 +136,12 @@ const emit = defineEmits<{
           :key="layer.id" 
           class="layer-item"
           :class="{ active: activeLayerId === layer.id, locked: layer.locked, hidden: !layer.visible }"
-          @click="emit('update:activeLayerId', layer.id)"
+          @click="!disabled && emit('update:activeLayerId', layer.id)"
         >
           <div class="layer-main">
             <span 
               class="layer-vis-toggle" 
-              @click.stop="onToggleVisibility(layer.id)"
+              @click.stop="!disabled && onToggleVisibility(layer.id)"
               :title="layer.visible ? 'Hide' : 'Show'"
             >
               <i :class="layer.visible ? 'fas fa-eye' : 'fas fa-eye-slash'"></i>
@@ -149,7 +151,7 @@ const emit = defineEmits<{
             <span 
               v-if="layer.locked"
               class="layer-lock-status" 
-              @click.stop="onToggleLock(layer.id)"
+              @click.stop="!disabled && onToggleLock(layer.id)"
               title="Locked"
             >
               <i class="fas fa-lock"></i>
@@ -160,24 +162,24 @@ const emit = defineEmits<{
 
       <div class="layers-footer">
         <div class="footer-actions">
-          <button @click="onMoveUp(activeLayerId)" title="Move Up">
+          <button @click="!disabled && onMoveUp(activeLayerId)" title="Move Up">
             <i class="fas fa-chevron-up"></i>
           </button>
-          <button @click="onMoveDown(activeLayerId)" title="Move Down">
+          <button @click="!disabled && onMoveDown(activeLayerId)" title="Move Down">
             <i class="fas fa-chevron-down"></i>
           </button>
-          <button @click="onClearLayer" title="Clear Layer">
+          <button @click="!disabled && onClearLayer" title="Clear Layer">
             <i class="fas fa-broom"></i>
           </button>
-          <button @click="onToggleLock(activeLayerId)" :title="layers.find(l => l.id === activeLayerId)?.locked ? 'Unlock' : 'Lock'">
+          <button @click="!disabled && onToggleLock(activeLayerId)" :title="layers.find(l => l.id === activeLayerId)?.locked ? 'Unlock' : 'Lock'">
             <i :class="layers.find(l => l.id === activeLayerId)?.locked ? 'fas fa-lock' : 'fas fa-unlock'"></i>
           </button>
-          <button @click="onAddLayer" title="New Layer">
+          <button @click="!disabled && onAddLayer" title="New Layer">
             <i class="fas fa-plus"></i>
           </button>
           <button 
             v-if="layers.length > 1"
-            @click="onRemoveLayer(activeLayerId)" 
+            @click="!disabled && onRemoveLayer(activeLayerId)" 
             title="Delete Active Layer"
           >
             <i class="fas fa-trash-can"></i>
@@ -187,8 +189,8 @@ const emit = defineEmits<{
     </div>
 
     <div class="info">
-      <span>{{ width }} x {{ height }}</span>
-      <span>{{ zoom.toFixed(1) }}x</span>
+      <span>{{ disabled ? '0 x 0' : width + ' x ' + height }}</span>
+      <span>{{ disabled ? '0.0' : zoom.toFixed(1) }}x</span>
     </div>
   </aside>
 </template>
@@ -202,6 +204,12 @@ const emit = defineEmits<{
   border-right: 1px solid #1a1a1a;
   color: #ccc;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.sidebar.is-disabled {
+  filter: grayscale(1);
+  opacity: 0.5;
+  pointer-events: none;
 }
 
 .section {

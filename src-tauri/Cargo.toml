@@ -13,3 +13,4 @@ serde_json = "1.0"
 pixel-drawer-common = { path = "../common" }
 image = "0.25"
 rfd = "0.15"
+tauri-plugin-dialog = "2"
