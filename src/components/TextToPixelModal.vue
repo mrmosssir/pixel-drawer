@@ -1,18 +1,14 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 
 const props = defineProps<{
   isGenerating: boolean;
   progress: number;
-  downloadProgress: number;
-  downloadStatus: string;
-  isDownloading: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'generate', prompt: string, width: number, height: number, pixelScale: number): void;
-  (e: 'startDownload'): void;
   (e: 'close'): void;
 }>();
 
@@ -21,41 +17,52 @@ const outputWidth = ref(512);
 const outputHeight = ref(512);
 const pixelSize = ref(16);
 
+onMounted(() => {
+  const saved = localStorage.getItem('pixel-drawer-ai-settings');
+  if (saved) {
+    try {
+      const data = JSON.parse(saved);
+      prompt.value = data.prompt || '';
+      outputWidth.value = data.outputWidth || 512;
+      outputHeight.value = data.outputHeight || 512;
+      pixelSize.value = data.pixelSize || 16;
+    } catch (e) {
+      console.error('Failed to load saved AI settings', e);
+    }
+  }
+});
+
 const logicalWidth = computed(() => Math.floor(outputWidth.value / pixelSize.value));
 const logicalHeight = computed(() => Math.floor(outputHeight.value / pixelSize.value));
 
 const handleGenerate = () => {
   if (prompt.value.trim() && logicalWidth.value > 0 && logicalHeight.value > 0 && pixelSize.value > 0) {
+    // Save to memory before generating
+    localStorage.setItem('pixel-drawer-ai-settings', JSON.stringify({
+      prompt: prompt.value,
+      outputWidth: outputWidth.value,
+      outputHeight: outputHeight.value,
+      pixelSize: pixelSize.value
+    }));
+    
     emit('generate', prompt.value, logicalWidth.value, logicalHeight.value, pixelSize.value);
   }
 };
 </script>
 
 <template>
-  <div class="modal-overlay" @click.self="!(isGenerating || isDownloading) && emit('close')">
+  <div class="modal-overlay" @click.self="!isGenerating && emit('close')">
     <div class="modal-content text-to-pixel">
       <h3>AI Text to Pixel Art</h3>
       
-      <!-- Download Mode -->
-      <div v-if="isDownloading" class="download-section">
-        <div class="status-icon"><i class="fas fa-cloud-download-alt"></i></div>
-        <p class="status-text">{{ downloadStatus }}</p>
-        <div class="progress-bar-bg">
-          <div class="progress-bar-fill download" :style="{ width: downloadProgress + '%' }"></div>
-        </div>
-        <p class="progress-percent">{{ downloadProgress }}%</p>
+      <div class="input-group full">
+        <label>Prompt (Describe your image)</label>
+        <textarea 
+          v-model="prompt" 
+          placeholder="e.g., A cute robot in a cyber-punk city, retro game style"
+          :disabled="isGenerating"
+        ></textarea>
       </div>
-
-      <!-- Normal Mode -->
-      <template v-else>
-        <div class="input-group full">
-          <label>Prompt (Describe your image)</label>
-          <textarea 
-            v-model="prompt" 
-            placeholder="e.g., A cute robot in a cyber-punk city, retro game style"
-            :disabled="isGenerating"
-          ></textarea>
-        </div>
 
         <div class="input-grid">
           <div class="input-group">
@@ -85,12 +92,10 @@ const handleGenerate = () => {
           </div>
           <div class="progress-text">AI is thinking... {{ progress }}%</div>
         </div>
-      </template>
 
       <div class="modal-actions">
-        <button class="cancel" @click="emit('close')" :disabled="isGenerating || isDownloading">Cancel</button>
+        <button class="cancel" @click="emit('close')" :disabled="isGenerating">Cancel</button>
         <button 
-          v-if="!isDownloading"
           class="confirm generate-btn" 
           @click="handleGenerate" 
           :disabled="isGenerating || !prompt.trim()"

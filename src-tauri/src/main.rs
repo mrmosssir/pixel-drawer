@@ -2,11 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use pixel_drawer_common::{Canvas, Layer, PixelColor};
-use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Write};
+use std::fs::File;
+use std::io::{BufReader, BufWriter};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
-    Emitter, Manager,
+    Emitter,
 };
 use image::{Rgba, RgbaImage};
 use rand::Rng;
@@ -48,61 +48,11 @@ fn apply_pixel_processing(
     }).collect()
 }
 
-use futures_util::StreamExt;
-use std::io::Read;
-
 #[tauri::command]
-async fn download_ai_models(app: tauri::AppHandle) -> Result<(), String> {
-    let app_clone = app.clone();
-    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let model_dir = app_data.join("models");
-    fs::create_dir_all(&model_dir).map_err(|e| e.to_string())?;
-
-    let base_url = "https://huggingface.co/lmz/candle-stable-diffusion/resolve/main";
-    let files = vec![
-        ("clip_v2.1.safetensors", "clip_v2.1.safetensors"),
-        ("unet.safetensors", "unet.safetensors"),
-        ("vae.safetensors", "vae.safetensors"),
-        ("tokenizer.json", "tokenizer.json"),
-    ];
-
-    let client = reqwest::Client::new();
-
-    for (filename, remote_name) in files {
-        let path = model_dir.join(filename);
-        if path.exists() {
-            continue;
-        }
-
-        let url = format!("{}/{}", base_url, remote_name);
-        let _ = app_clone.emit("download-status", format!("Downloading {}...", filename));
-
-        let res = client.get(url).send().await.map_err(|e| e.to_string())?;
-        let total_size = res.content_length().unwrap_or(0);
-        
-        let mut file = File::create(&path).map_err(|e| e.to_string())?;
-        let mut downloaded: u64 = 0;
-        let mut stream = res.bytes_stream();
-
-        while let Some(item) = stream.next().await {
-            let chunk = item.map_err(|e| e.to_string())?;
-            std::io::copy(&mut &chunk[..], &mut file).map_err(|e| e.to_string())?;
-            downloaded += chunk.len() as u64;
-
-            if total_size > 0 {
-                let progress = (downloaded as f64 / total_size as f64 * 100.0) as u32;
-                let _ = app_clone.emit("download-progress", progress);
-            }
-        }
-    }
-
-    let _ = app_clone.emit("download-status", "Setup Complete!");
+async fn download_ai_models(_app: tauri::AppHandle) -> Result<(), String> {
+    // Now using API, no need to download models.
     Ok(())
 }
-
-use candle_core::{DType, Device, Module, Tensor};
-use candle_transformers::models::stable_diffusion;
-use tokenizers::Tokenizer;
 
 #[tauri::command]
 async fn generate_pixel_art(
@@ -111,109 +61,128 @@ async fn generate_pixel_art(
     target_width: u32,
     target_height: u32,
     pixel_scale: u32,
+    api_key: String,
 ) -> Result<Canvas, String> {
     let app_clone = app.clone();
     let prompt_clone = prompt.clone();
-    
-    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let model_dir = app_data.join("models");
-    let unet_file = model_dir.join("unet.safetensors");
-    
-    if !unet_file.exists() {
-        return Err("NEED_DOWNLOAD".to_string());
-    }
 
     let canvas = tauri::async_runtime::spawn_blocking(move || -> Result<Canvas, String> {
-        let device = Device::Cpu; 
-        let dtype = DType::F32;
+        let _ = app_clone.emit("generation-progress", 10);
 
-        let _ = app_clone.emit("generation-progress", 5);
-
-        // 1. Load Tokenizer
-        let tokenizer = Tokenizer::from_file(model_dir.join("tokenizer.json")).map_err(|e| e.to_string())?;
-        
-        // 2. Load Models
-        let clip_vb = unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[model_dir.join("clip_v2.1.safetensors")], dtype, &device).map_err(|e| e.to_string())? };
-        let clip_config = stable_diffusion::clip::Config::v2_1();
-        let text_encoder = stable_diffusion::clip::ClipTextTransformer::new(clip_vb, &clip_config).map_err(|e| e.to_string())?;
-
-        let unet_vb = unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[model_dir.join("unet.safetensors")], dtype, &device).map_err(|e| e.to_string())? };
-        let unet_config = stable_diffusion::unet_2d::UNet2DConditionModelConfig::default();
-        // SD1.5: 4 in, 4 out, center_input_sample=false
-        let unet = stable_diffusion::unet_2d::UNet2DConditionModel::new(unet_vb, 4, 4, false, unet_config).map_err(|e| e.to_string())?;
-
-        let vae_vb = unsafe { candle_nn::VarBuilder::from_mmaped_safetensors(&[model_dir.join("vae.safetensors")], dtype, &device).map_err(|e| e.to_string())? };
-        let vae_config = stable_diffusion::vae::AutoEncoderKLConfig::default();
-        // SD1.5: embed_dim=4, z_channels=4
-        let vae = stable_diffusion::vae::AutoEncoderKL::new(vae_vb, 4, 4, vae_config).map_err(|e| e.to_string())?;
-
-        let _ = app_clone.emit("generation-progress", 20);
-
-        // 3. Text Encoding
-        let tokens = tokenizer.encode(prompt_clone.clone(), true).map_err(|e| e.to_string())?;
-        let tokens = tokens.get_ids().to_vec();
-        let tokens_t = Tensor::new(tokens.as_slice(), &device).map_err(|e| e.to_string())?.unsqueeze(0).map_err(|e| e.to_string())?;
-        let text_embeddings = text_encoder.forward(&tokens_t).map_err(|e| e.to_string())?;
-
-        let uncond_tokens = tokenizer.encode("", true).map_err(|e| e.to_string())?;
-        let uncond_tokens = uncond_tokens.get_ids().to_vec();
-        let uncond_tokens_t = Tensor::new(uncond_tokens.as_slice(), &device).map_err(|e| e.to_string())?.unsqueeze(0).map_err(|e| e.to_string())?;
-        let uncond_embeddings = text_encoder.forward(&uncond_tokens_t).map_err(|e| e.to_string())?;
-        
-        let text_embeddings = Tensor::cat(&[uncond_embeddings, text_embeddings], 0).map_err(|e| e.to_string())?;
-
-        // 4. Denoising Loop (Simplified DDIM implementation)
-        let n_steps = 20;
-        let mut latents = Tensor::randn(0.0, 1.0, &[1, 4, 64, 64], &device).map_err(|e| e.to_string())?;
-        let guidance_scale = 7.5;
-
-        // Manual timesteps for 20 steps
-        let timesteps: Vec<usize> = (0..n_steps).rev().map(|s| s * 1000 / n_steps).collect();
-
-        for (step_index, &t) in timesteps.iter().enumerate() {
-            let latent_model_input = Tensor::cat(&[&latents, &latents], 0).map_err(|e| e.to_string())?;
-            let noise_pred = unet.forward(&latent_model_input, t as f64, &text_embeddings).map_err(|e| e.to_string())?;
+        let image_bytes = if !api_key.is_empty() {
+            // --- 1. Google Gemini 2.0 Flash API ---
+            let _ = app_clone.emit("generation-progress", 20);
             
-            let noise_pred_chunks = noise_pred.chunk(2, 0).map_err(|e| e.to_string())?;
-            let (noise_pred_uncond, noise_pred_text) = (&noise_pred_chunks[0], &noise_pred_chunks[1]);
-            let noise_pred = (noise_pred_uncond + ((noise_pred_text - noise_pred_uncond).map_err(|e| e.to_string())? * guidance_scale).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            
-            // Simplified DDIM step: x_t-1 = x_t - noise_pred * step_size
-            latents = (latents - (noise_pred * 0.05).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            
-            let progress = 20 + ((step_index + 1) as u32 * 70 / n_steps as u32);
-            let _ = app_clone.emit("generation-progress", progress);
-        }
+            let client = reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(90))
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
-        // 5. VAE Decoding
-        let _ = app_clone.emit("generation-progress", 95);
-        let latents_scaled = (&latents / 0.18215).map_err(|e| e.to_string())?;
-        let image = vae.decode(&latents_scaled).map_err(|e| e.to_string())?;
-        let image = ((image + 1.0).map_err(|e| e.to_string())? * 127.5).map_err(|e| e.to_string())?
-            .clamp(0.0, 255.0).map_err(|e| e.to_string())?
-            .to_dtype(DType::U8).map_err(|e| e.to_string())?;
-        
-        // SD output is [1, 3, 512, 512]
-        let dims = image.dims();
-        let h = dims[2];
-        let w = dims[3];
-        let data = image.flatten_all().map_err(|e| e.to_string())?.to_vec1::<u8>().map_err(|e| e.to_string())?;
-        
-        let mut img_buffer = RgbaImage::new(w as u32, h as u32);
-        for y in 0..h {
-            for x in 0..w {
-                let r_idx = 0 * h * w + y * w + x;
-                let g_idx = 1 * h * w + y * w + x;
-                let b_idx = 2 * h * w + y * w + x;
-                if b_idx < data.len() {
-                    img_buffer.put_pixel(x as u32, y as u32, Rgba([data[r_idx], data[g_idx], data[b_idx], 255]));
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key={}",
+                api_key
+            );
+
+            let body = serde_json::json!({
+                "contents": [{
+                    "parts": [{ "text": prompt_clone }]
+                }],
+                "generationConfig": {
+                    "responseModalities": ["TEXT", "IMAGE"]
+                }
+            });
+
+            let res = client.post(&url)
+                .json(&body)
+                .send()
+                .map_err(|e| format!("Gemini API connection error: {}", e))?;
+
+            if !res.status().is_success() {
+                let status = res.status();
+                let err_text = res.text().unwrap_or_default();
+                return Err(format!("Gemini API error ({}): {}", status, err_text));
+            }
+
+            let json: serde_json::Value = res.json().map_err(|e| format!("Failed to parse Gemini response: {}", e))?;
+            
+            // Extract image data from parts
+            let mut found_image = None;
+            if let Some(candidates) = json["candidates"].as_array() {
+                if let Some(parts) = candidates[0]["content"]["parts"].as_array() {
+                    for part in parts {
+                        if let Some(inline_data) = part["inlineData"].as_object() {
+                            if let Some(base64_data) = inline_data["data"].as_str() {
+                                use base64::{Engine as _, engine::general_purpose};
+                                let bytes = general_purpose::STANDARD.decode(base64_data)
+                                    .map_err(|e| format!("Failed to decode base64 image: {}", e))?;
+                                found_image = Some(bytes);
+                                break;
+                            }
+                        }
+                    }
                 }
             }
-        }
+            
+            found_image.ok_or_else(|| "Gemini API did not return an image. Make sure your prompt describes an image.".to_string())?
+        } else {
+            // --- 2. Fallback to Pollinations API ---
+            let seed: u32 = rand::random();
+            let encoded_prompt = urlencoding::encode(&prompt_clone);
+            let url = format!(
+                "https://image.pollinations.ai/prompt/{}?width=512&height=512&seed={}&nologo=true",
+                encoded_prompt, seed
+            );
 
-        // 6. Post-processing
+            let client = reqwest::blocking::Client::builder()
+                .user_agent("PixelDrawer/1.0")
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+
+            let mut response_data = None;
+            let mut retry_count = 0;
+            let max_retries = 2;
+
+            while retry_count <= max_retries {
+                let res = client.get(&url).send();
+                match res {
+                    Ok(r) if r.status().is_success() => {
+                        let bytes = r.bytes().map_err(|e| format!("Failed to read image bytes: {}", e))?;
+                        response_data = Some(bytes.to_vec());
+                        break;
+                    }
+                    Ok(r) if r.status().as_u16() == 429 => {
+                        if retry_count < max_retries {
+                            std::thread::sleep(std::time::Duration::from_secs(5));
+                            retry_count += 1;
+                            continue;
+                        }
+                        return Err("Pollinations 頻率過高 (429)，請稍等。建議在 Settings 綁定 Gemini API Key。".to_string());
+                    }
+                    Ok(r) => return Err(format!("AI 服務回傳錯誤: {}", r.status())),
+                    Err(e) => {
+                        if retry_count < max_retries {
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                            retry_count += 1;
+                            continue;
+                        }
+                        return Err(format!("網路連線失敗: {}", e));
+                    }
+                }
+            }
+            response_data.ok_or_else(|| "Failed to get image data".to_string())?
+        };
+
+        let _ = app_clone.emit("generation-progress", 70);
+        
+        // 2. Load the fetched image
+        let img = image::load_from_memory(&image_bytes).map_err(|e| format!("圖片解析失敗: {}", e))?;
+
+        let _ = app_clone.emit("generation-progress", 80);
+
+        // 3. Pixel Processing (Resize and quantize)
         let processed_pixels = apply_pixel_processing(
-            image::DynamicImage::ImageRgba8(img_buffer),
+            img,
             target_width,
             target_height,
         );
@@ -333,8 +302,9 @@ fn main() {
                 let save_i = MenuItem::with_id(app, "save", "Save", true, Some("Cmd+S"))?;
                 let resize_i = MenuItem::with_id(app, "resize", "Canvas Size...", true, None::<&str>)?;
                 let export_i = MenuItem::with_id(app, "export", "Export PNG...", true, Some("Cmd+E"))?;
+                let settings_i = MenuItem::with_id(app, "settings", "Settings...", true, Some("Cmd+,"))?;
                 let file_menu = Submenu::with_items(app, "File", true, &[
-                    &new_i, &open_i, &text_to_pixel_i, &import_i, &PredefinedMenuItem::separator(app)?, &save_i, &PredefinedMenuItem::separator(app)?, &resize_i, &PredefinedMenuItem::separator(app)?, &export_i,
+                    &new_i, &open_i, &text_to_pixel_i, &import_i, &PredefinedMenuItem::separator(app)?, &save_i, &PredefinedMenuItem::separator(app)?, &resize_i, &PredefinedMenuItem::separator(app)?, &export_i, &PredefinedMenuItem::separator(app)?, &settings_i,
                 ])?;
                 let undo_i = MenuItem::with_id(app, "undo", "Undo", true, Some("Cmd+Z"))?;
                 let redo_i = MenuItem::with_id(app, "redo", "Redo", true, Some("Shift+Cmd+Z"))?;
@@ -352,6 +322,7 @@ fn main() {
                     "save" => { let _ = handle.emit("menu-save", ()); }
                     "resize" => { let _ = handle.emit("menu-resize", ()); }
                     "export" => { let _ = handle.emit("menu-export", ()); }
+                    "settings" => { let _ = handle.emit("menu-settings", ()); }
                     "undo" => { let _ = handle.emit("menu-undo", ()); }
                     "redo" => { let _ = handle.emit("menu-redo", ()); }
                     _ => {}

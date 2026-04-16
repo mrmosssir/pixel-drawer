@@ -11,6 +11,7 @@ const props = defineProps<{
   onShowImport: () => void;
   onShowNew: () => void;
   onShowTextToPixel: () => void;
+  onShowSettings: () => void;
   canUndo: boolean;
   canRedo: boolean;
   hasCanvas: boolean;
@@ -47,6 +48,11 @@ const closeMenus = () => {
             <span class="label">Text to Pixel Art...</span>
             <span class="shortcut">Cmd+Shift+T</span>
           </div>
+          <div class="separator"></div>
+          <div class="menu-item" @click="onShowSettings(); closeMenus()">
+            <span class="label">Settings...</span>
+          </div>
+          <div class="separator"></div>
           <div class="menu-item" :class="{ disabled: !hasCanvas }" @click="hasCanvas && onShowImport(); closeMenus()">
             <span class="label">Import Image as Pixel Art...</span>
           </div>

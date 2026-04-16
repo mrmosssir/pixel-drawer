@@ -486,13 +486,16 @@ export function useEditor() {
   const generatePixelArt = async (prompt: string, width: number, height: number, pixelScale: number) => {
     isGenerating.value = true;
     generationProgress.value = 0;
+    const apiKey = localStorage.getItem('pixel-drawer-gemini-api-key') || '';
+    
     try {
       // Note: We'll add event listeners in App.vue for detailed progress updates
       const res = await invoke<CanvasData>('generate_pixel_art', {
         prompt,
         targetWidth: width,
         targetHeight: height,
-        pixelScale: pixelScale
+        pixelScale: pixelScale,
+        apiKey: apiKey
       });
       if (res) {
 

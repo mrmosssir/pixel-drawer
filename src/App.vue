@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { ask } from '@tauri-apps/plugin-dialog';
+import { ask, message } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
 import { useEditor } from './composables/useEditor';
 import TopBar from './components/TopBar.vue';
@@ -11,6 +11,7 @@ import ResizeModal from './components/ResizeModal.vue';
 import ImportModal from './components/ImportModal.vue';
 import NewFileModal from './components/NewFileModal.vue';
 import TextToPixelModal from './components/TextToPixelModal.vue';
+import SettingsModal from './components/SettingsModal.vue';
 
 console.log("[App] Script Setup start");
 
@@ -58,12 +59,9 @@ const showResizeModal = ref(false);
 const showImportModal = ref(false);
 const showNewFileModal = ref(false);
 const showTextToPixelModal = ref(false);
+const showSettingsModal = ref(false);
 
-const isDownloading = ref(false);
-const downloadProgress = ref(0);
-const downloadStatus = ref('Preparing...');
-
-let unlistenNew: UnlistenFn, unlistenOpen: UnlistenFn, unlistenSave: UnlistenFn, unlistenExport: UnlistenFn, unlistenResize: UnlistenFn, unlistenImport: UnlistenFn, unlistenTextToPixel: UnlistenFn, unlistenProgress: UnlistenFn, unlistenDownloadProgress: UnlistenFn, unlistenDownloadStatus: UnlistenFn;
+let unlistenNew: UnlistenFn, unlistenOpen: UnlistenFn, unlistenSave: UnlistenFn, unlistenExport: UnlistenFn, unlistenResize: UnlistenFn, unlistenImport: UnlistenFn, unlistenTextToPixel: UnlistenFn, unlistenSettings: UnlistenFn, unlistenProgress: UnlistenFn;
 
 const safeProceed = async (): Promise<boolean> => {
   if (!canvasData.value || !isDirty.value) return true;
@@ -96,27 +94,10 @@ const handleTextToPixelGenerate = async (prompt: string, width: number, height: 
     const success = await generatePixelArt(prompt, width, height, pixelScale);
     if (success) showTextToPixelModal.value = false;
   } catch (err: any) {
-    if (err === "NEED_DOWNLOAD") {
-      const start = await ask("偵測到缺少 AI 組件（約 2GB），是否立即開始下載？", {
-        title: "AI Setup Required", kind: "info", okLabel: "開始下載", cancelLabel: "稍後再說"
-      });
-      if (start) {
-        isDownloading.value = true;
-        try {
-          await invoke('download_ai_models');
-          // Restart generation automatically after download
-          await handleTextToPixelGenerate(prompt, width, height, pixelScale);
-        } catch (downloadErr) {
-          console.error("Download failed:", downloadErr);
-        } finally {
-          isDownloading.value = false;
-        }
-      }
-    } else {
-      console.error("AI Generation error:", err);
-    }
+    await message(`AI 生成失敗: ${err}`, { title: "Error", kind: "error" });
   }
 };
+
 
 const onKeyDown = (e: KeyboardEvent) => {
   const isCtrl = e.metaKey || e.ctrlKey;
@@ -153,25 +134,26 @@ onMounted(async () => {
   unlistenResize = await listen('menu-resize', () => { if (canvasData.value) showResizeModal.value = true; });
   unlistenImport = await listen('menu-import', handleImportMenu);
   unlistenTextToPixel = await listen('menu-text-to-pixel', handleTextToPixelMenu);
+  unlistenSettings = await listen('menu-settings', () => showSettingsModal.value = true);
   unlistenProgress = await listen<number>('generation-progress', (e) => { generationProgress.value = e.payload; });
-  unlistenDownloadProgress = await listen<number>('download-progress', (e) => { downloadProgress.value = e.payload; });
-  unlistenDownloadStatus = await listen<string>('download-status', (e) => { downloadStatus.value = e.payload; });
   window.addEventListener('keydown', onKeyDown);
 });
 
 onUnmounted(() => {
-  [unlistenNew, unlistenOpen, unlistenSave, unlistenExport, unlistenResize, unlistenImport, unlistenTextToPixel, unlistenProgress, unlistenDownloadProgress, unlistenDownloadStatus].forEach(u => u && u());
+  [unlistenNew, unlistenOpen, unlistenSave, unlistenExport, unlistenResize, unlistenImport, unlistenTextToPixel, unlistenSettings, unlistenProgress].forEach(u => u && u());
   window.removeEventListener('keydown', onKeyDown);
 });
 </script>
 
 <template>
   <div class="layout">
-    <TopBar 
+    <TopBar
       v-if="!isMacOS" :onOpen="handleOpenMenu" :onSave="saveFile" :onExport="exportImage" :onUndo="undo" :onRedo="redo"
       :onShowResize="() => { if (canvasData) showResizeModal = true; }" :onShowImport="handleImportMenu"
-      :onShowNew="handleNewMenu" :onShowTextToPixel="handleTextToPixelMenu" :canUndo="canUndo()" :canRedo="canRedo()" :hasCanvas="!!canvasData"
+      :onShowNew="handleNewMenu" :onShowTextToPixel="handleTextToPixelMenu" :onShowSettings="() => showSettingsModal = true"
+      :canUndo="canUndo()" :canRedo="canRedo()" :hasCanvas="!!canvasData"
     />
+
     <div class="app-container" :class="{ 'no-top-bar': isMacOS }">
       <Sidebar 
         v-model:currentTool="currentTool" v-model:currentColor="currentColor" v-model:activeLayerId="activeLayerId" v-model:selectionRect="selectionRect"
@@ -190,11 +172,12 @@ onUnmounted(() => {
     <NewFileModal v-if="showNewFileModal" @close="showNewFileModal = false" @create="handleNewCanvas" />
     <ResizeModal v-if="showResizeModal && canvasData" :currentWidth="canvasData.width" :currentHeight="canvasData.height" @close="showResizeModal = false" @resize="resizeCanvas" />
     <ImportModal v-if="showImportModal" @close="showImportModal = false" @import="handleImport" />
-    <TextToPixelModal 
+    <TextToPixelModal
       v-if="showTextToPixelModal" :isGenerating="isGenerating" :progress="generationProgress"
-      :isDownloading="isDownloading" :downloadProgress="downloadProgress" :downloadStatus="downloadStatus"
-      @close="showTextToPixelModal = false" @generate="handleTextToPixelGenerate" 
+      @close="showTextToPixelModal = false" @generate="handleTextToPixelGenerate"
     />
+    <SettingsModal v-if="showSettingsModal" @close="showSettingsModal = false" />
+
   </div>
 </template>
 
