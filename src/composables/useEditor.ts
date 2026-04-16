@@ -14,6 +14,8 @@ export function useEditor() {
   const zoom = ref(1.0);
   const pan = ref({ x: 0, y: 0 });
   const isMacOS = ref(false);
+  const isGenerating = ref(false);
+  const generationProgress = ref(0);
 
   // Undo/Redo State
   const history = ref<string[]>([]);
@@ -481,6 +483,40 @@ export function useEditor() {
     }
   };
 
+  const generatePixelArt = async (prompt: string, width: number, height: number, pixelScale: number) => {
+    isGenerating.value = true;
+    generationProgress.value = 0;
+    try {
+      // Note: We'll add event listeners in App.vue for detailed progress updates
+      const res = await invoke<CanvasData>('generate_pixel_art', {
+        prompt,
+        targetWidth: width,
+        targetHeight: height,
+        pixelScale: pixelScale
+      });
+      if (res) {
+
+        canvasData.value = res;
+        activeLayerId.value = res.layers[0].id;
+        zoom.value = 1.0;
+        pan.value = { x: 0, y: 0 };
+        history.value = [];
+        historyIndex.value = -1;
+        isDirty.value = false;
+        saveHistory();
+        isDirty.value = false;
+        return true;
+      }
+      return false;
+    } catch (e) {
+      // Re-throw the error so the caller (App.vue) can handle specific error codes like "NEED_DOWNLOAD"
+      throw e;
+    } finally {
+      isGenerating.value = false;
+      generationProgress.value = 0;
+    }
+  };
+
   const checkOS = async () => {
     try {
       isMacOS.value = await invoke('is_macos');
@@ -527,6 +563,9 @@ export function useEditor() {
     deleteSelectedPixels,
     flipSelection,
     rotateSelection,
-    clearActiveLayer
+    clearActiveLayer,
+    isGenerating,
+    generationProgress,
+    generatePixelArt
   };
 }
