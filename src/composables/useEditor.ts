@@ -483,36 +483,42 @@ export function useEditor() {
     }
   };
 
-  const generatePixelArt = async (prompt: string, width: number, height: number, pixelScale: number) => {
+  const generatePixelArt = async (prompt: string, width: number, height: number, pixelScale: number, multiAngle: boolean = false) => {
     isGenerating.value = true;
     generationProgress.value = 0;
     const apiKey = localStorage.getItem('pixel-drawer-gemini-api-key') || '';
     
     try {
-      // Note: We'll add event listeners in App.vue for detailed progress updates
       const res = await invoke<CanvasData>('generate_pixel_art', {
         prompt,
         targetWidth: width,
         targetHeight: height,
         pixelScale: pixelScale,
-        apiKey: apiKey
+        apiKey: apiKey,
+        multiAngle: multiAngle
       });
       if (res) {
-
-        canvasData.value = res;
-        activeLayerId.value = res.layers[0].id;
-        zoom.value = 1.0;
-        pan.value = { x: 0, y: 0 };
-        history.value = [];
-        historyIndex.value = -1;
-        isDirty.value = false;
-        saveHistory();
+        if (canvasData.value && canvasData.value.width === res.width && canvasData.value.height === res.height) {
+          // If dimensions match, append layers to existing canvas (acts like "pasting" into the board)
+          canvasData.value.layers.push(...res.layers);
+          activeLayerId.value = res.layers[0].id;
+          saveHistory();
+        } else {
+          // Otherwise, replace the whole canvas
+          canvasData.value = res;
+          activeLayerId.value = res.layers[0].id;
+          zoom.value = 1.0;
+          pan.value = { x: 0, y: 0 };
+          history.value = [];
+          historyIndex.value = -1;
+          isDirty.value = false;
+          saveHistory();
+        }
         isDirty.value = false;
         return true;
       }
       return false;
     } catch (e) {
-      // Re-throw the error so the caller (App.vue) can handle specific error codes like "NEED_DOWNLOAD"
       throw e;
     } finally {
       isGenerating.value = false;
@@ -525,6 +531,57 @@ export function useEditor() {
       isMacOS.value = await invoke('is_macos');
     } catch (e) {
       console.warn("Could not detect OS");
+    }
+  };
+
+  const pickImageBase64 = async () => {
+    try {
+      return await invoke<string>('pick_image_base64');
+    } catch (e) {
+      console.error("Pick image error:", e);
+      return null;
+    }
+  };
+
+  const generate8WayFromImage = async (base64: string, direction: string, width: number, height: number, pixelScale: number) => {
+    isGenerating.value = true;
+    generationProgress.value = 0;
+    const apiKey = localStorage.getItem('pixel-drawer-gemini-api-key') || '';
+    
+    try {
+      const res = await invoke<CanvasData>('generate_8way_from_image', {
+        base64Image: base64,
+        currentDirection: direction,
+        targetWidth: width,
+        targetHeight: height,
+        pixelScale: pixelScale,
+        apiKey: apiKey
+      });
+      if (res) {
+        if (canvasData.value && canvasData.value.width === res.width && canvasData.value.height === res.height) {
+          // If dimensions match, append layers (like "pasting" the character turnaround into current project)
+          canvasData.value.layers.push(...res.layers);
+          activeLayerId.value = res.layers[0].id;
+          saveHistory();
+        } else {
+          canvasData.value = res;
+          activeLayerId.value = res.layers[0].id;
+          zoom.value = 1.0;
+          pan.value = { x: 0, y: 0 };
+          history.value = [];
+          historyIndex.value = -1;
+          isDirty.value = false;
+          saveHistory();
+        }
+        isDirty.value = false;
+        return true;
+      }
+      return false;
+    } catch (e) {
+      throw e;
+    } finally {
+      isGenerating.value = false;
+      generationProgress.value = 0;
     }
   };
 
@@ -546,6 +603,8 @@ export function useEditor() {
     hexToRgba,
     openFile,
     importImage,
+    pickImageBase64,
+    generate8WayFromImage,
     saveFile,
     exportImage,
     checkOS,

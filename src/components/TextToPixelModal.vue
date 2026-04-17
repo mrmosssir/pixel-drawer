@@ -5,10 +5,11 @@ import { invoke } from '@tauri-apps/api/core';
 const props = defineProps<{
   isGenerating: boolean;
   progress: number;
+  rawPreview?: string | null;
 }>();
 
 const emit = defineEmits<{
-  (e: 'generate', prompt: string, width: number, height: number, pixelScale: number): void;
+  (e: 'generate', prompt: string, width: number, height: number, pixelScale: number, multiAngle: boolean): void;
   (e: 'close'): void;
 }>();
 
@@ -16,6 +17,7 @@ const prompt = ref('');
 const outputWidth = ref(512);
 const outputHeight = ref(512);
 const pixelSize = ref(16);
+const multiAngle = ref(false);
 
 onMounted(() => {
   const saved = localStorage.getItem('pixel-drawer-ai-settings');
@@ -26,6 +28,7 @@ onMounted(() => {
       outputWidth.value = data.outputWidth || 512;
       outputHeight.value = data.outputHeight || 512;
       pixelSize.value = data.pixelSize || 16;
+      multiAngle.value = data.multiAngle || false;
     } catch (e) {
       console.error('Failed to load saved AI settings', e);
     }
@@ -42,10 +45,11 @@ const handleGenerate = () => {
       prompt: prompt.value,
       outputWidth: outputWidth.value,
       outputHeight: outputHeight.value,
-      pixelSize: pixelSize.value
+      pixelSize: pixelSize.value,
+      multiAngle: multiAngle.value
     }));
     
-    emit('generate', prompt.value, logicalWidth.value, logicalHeight.value, pixelSize.value);
+    emit('generate', prompt.value, logicalWidth.value, logicalHeight.value, pixelSize.value, multiAngle.value);
   }
 };
 </script>
@@ -79,10 +83,28 @@ const handleGenerate = () => {
           </div>
         </div>
 
+        <div class="toggle-group" :class="{ disabled: isGenerating }">
+          <label class="toggle-switch">
+            <input type="checkbox" v-model="multiAngle" :disabled="isGenerating">
+            <span class="slider"></span>
+          </label>
+          <div class="toggle-label">
+            <strong>8-Angle Character</strong>
+            <p>Generate front, back, side views in separate layers</p>
+          </div>
+        </div>
+
         <div class="info-group">
           <div class="info-row">
             <label>Resulting Grid:</label>
             <span>{{ logicalWidth }} x {{ logicalHeight }} cells</span>
+          </div>
+        </div>
+
+        <div v-if="rawPreview" class="raw-preview-container">
+          <label>Raw AI Output (Debug)</label>
+          <div class="raw-preview-box">
+            <img :src="'data:image/png;base64,' + rawPreview" alt="Raw AI Output" />
           </div>
         </div>
 
@@ -126,6 +148,55 @@ textarea { height: 80px; resize: none; font-size: 13px; line-height: 1.5; }
 .info-group { background: #1a1a1a; padding: 12px; border-radius: 6px; margin-bottom: 20px; border: 1px dashed #444; }
 .info-row { display: flex; justify-content: space-between; font-size: 13px; color: #aaa; }
 .info-row span { color: #007aff; font-weight: bold; }
+
+/* Toggle Switch Styles */
+.toggle-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background: #1a1a1a;
+  padding: 12px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  border: 1px solid #333;
+}
+.toggle-group.disabled { opacity: 0.5; }
+.toggle-label strong { display: block; font-size: 13px; color: #eee; margin-bottom: 2px; }
+.toggle-label p { font-size: 11px; color: #888; margin: 0; }
+
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 40px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.toggle-switch input { opacity: 0; width: 0; height: 0; }
+.slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background-color: #333;
+  transition: .3s;
+  border-radius: 20px;
+}
+.slider:before {
+  position: absolute;
+  content: "";
+  height: 14px; width: 14px;
+  left: 3px; bottom: 3px;
+  background-color: white;
+  transition: .3s;
+  border-radius: 50%;
+}
+input:checked + .slider { background-color: #007aff; }
+input:checked + .slider:before { transform: translateX(20px); }
+
+/* Raw Preview Styles */
+.raw-preview-container { margin-bottom: 20px; border-top: 1px solid #333; padding-top: 16px; }
+.raw-preview-box { width: 100%; aspect-ratio: 1; background: #111; border-radius: 8px; overflow: hidden; display: flex; justify-content: center; align-items: center; border: 1px solid #444; }
+.raw-preview-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
 
 .progress-section, .download-section { margin-bottom: 20px; }
 .download-section { text-align: center; padding: 20px 0; }

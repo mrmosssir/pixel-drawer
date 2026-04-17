@@ -52,7 +52,9 @@ const {
   clearActiveLayer,
   isGenerating,
   generationProgress,
-  generatePixelArt
+  generatePixelArt,
+  pickImageBase64,
+  generate8WayFromImage
 } = useEditor();
 
 const showResizeModal = ref(false);
@@ -60,8 +62,9 @@ const showImportModal = ref(false);
 const showNewFileModal = ref(false);
 const showTextToPixelModal = ref(false);
 const showSettingsModal = ref(false);
+const rawImagePreview = ref<string | null>(null);
 
-let unlistenNew: UnlistenFn, unlistenOpen: UnlistenFn, unlistenSave: UnlistenFn, unlistenExport: UnlistenFn, unlistenResize: UnlistenFn, unlistenImport: UnlistenFn, unlistenTextToPixel: UnlistenFn, unlistenSettings: UnlistenFn, unlistenProgress: UnlistenFn;
+let unlistenNew: UnlistenFn, unlistenOpen: UnlistenFn, unlistenSave: UnlistenFn, unlistenExport: UnlistenFn, unlistenResize: UnlistenFn, unlistenImport: UnlistenFn, unlistenTextToPixel: UnlistenFn, unlistenSettings: UnlistenFn, unlistenProgress: UnlistenFn, unlistenRawPreview: UnlistenFn;
 
 const safeProceed = async (): Promise<boolean> => {
   if (!canvasData.value || !isDirty.value) return true;
@@ -75,9 +78,9 @@ const safeProceed = async (): Promise<boolean> => {
 };
 
 const handleNewMenu = async () => { if (await safeProceed()) showNewFileModal.value = true; };
+const handleImportMenu = async () => { if (await safeProceed()) { rawImagePreview.value = null; showImportModal.value = true; } };
 const handleOpenMenu = async () => { if (await safeProceed()) await openFile(); };
-const handleImportMenu = async () => { if (await safeProceed()) showImportModal.value = true; };
-const handleTextToPixelMenu = async () => { if (await safeProceed()) showTextToPixelModal.value = true; };
+const handleTextToPixelMenu = async () => { if (await safeProceed()) { rawImagePreview.value = null; showTextToPixelModal.value = true; } };
 
 const handleNewCanvas = (width: number, height: number, pixelScale: number) => {
   newCanvas(width, height, pixelScale);
@@ -89,9 +92,18 @@ const handleImport = async (width: number, height: number, pixelScale: number) =
   if (success) showImportModal.value = false;
 };
 
-const handleTextToPixelGenerate = async (prompt: string, width: number, height: number, pixelScale: number) => {
+const handleGenerate8Way = async (base64: string, direction: string, width: number, height: number, pixelScale: number) => {
   try {
-    const success = await generatePixelArt(prompt, width, height, pixelScale);
+    const success = await generate8WayFromImage(base64, direction, width, height, pixelScale);
+    if (success) showImportModal.value = false;
+  } catch (err: any) {
+    await message(`AI 8-Way 生成失敗: ${err}`, { title: "Error", kind: "error" });
+  }
+};
+
+const handleTextToPixelGenerate = async (prompt: string, width: number, height: number, pixelScale: number, multiAngle: boolean) => {
+  try {
+    const success = await generatePixelArt(prompt, width, height, pixelScale, multiAngle);
     if (success) showTextToPixelModal.value = false;
   } catch (err: any) {
     await message(`AI 生成失敗: ${err}`, { title: "Error", kind: "error" });
@@ -136,11 +148,12 @@ onMounted(async () => {
   unlistenTextToPixel = await listen('menu-text-to-pixel', handleTextToPixelMenu);
   unlistenSettings = await listen('menu-settings', () => showSettingsModal.value = true);
   unlistenProgress = await listen<number>('generation-progress', (e) => { generationProgress.value = e.payload; });
+  unlistenRawPreview = await listen<string>('raw-image-preview', (e) => { rawImagePreview.value = e.payload; });
   window.addEventListener('keydown', onKeyDown);
 });
 
 onUnmounted(() => {
-  [unlistenNew, unlistenOpen, unlistenSave, unlistenExport, unlistenResize, unlistenImport, unlistenTextToPixel, unlistenSettings, unlistenProgress].forEach(u => u && u());
+  [unlistenNew, unlistenOpen, unlistenSave, unlistenExport, unlistenResize, unlistenImport, unlistenTextToPixel, unlistenSettings, unlistenProgress, unlistenRawPreview].forEach(u => u && u());
   window.removeEventListener('keydown', onKeyDown);
 });
 </script>
@@ -168,12 +181,34 @@ onUnmounted(() => {
         :onFloodFill="floodFill" :onCopy="copySelection" :onPaste="pasteSelection" :onDelete="deleteSelectedPixels"
       />
       <div v-else class="empty-canvas-placeholder"></div>
+
+      <!-- Raw AI Preview Sidebar (Debug) -->
+      <div v-if="rawImagePreview" class="raw-preview-sidebar">
+        <div class="sidebar-header">
+          <span>Raw AI Output</span>
+          <button @click="rawImagePreview = null">×</button>
+        </div>
+        <div class="sidebar-content">
+          <img :src="'data:image/png;base64,' + rawImagePreview" alt="Raw AI Output" />
+          <p class="debug-hint">This is the grid AI actually generated before slicing.</p>
+        </div>
+      </div>
     </div>
     <NewFileModal v-if="showNewFileModal" @close="showNewFileModal = false" @create="handleNewCanvas" />
     <ResizeModal v-if="showResizeModal && canvasData" :currentWidth="canvasData.width" :currentHeight="canvasData.height" @close="showResizeModal = false" @resize="resizeCanvas" />
-    <ImportModal v-if="showImportModal" @close="showImportModal = false" @import="handleImport" />
+    <ImportModal 
+      v-if="showImportModal" 
+      :isGenerating="isGenerating" 
+      :progress="generationProgress"
+      :rawPreview="rawImagePreview"
+      :onPickImage="pickImageBase64"
+      @close="showImportModal = false" 
+      @import="handleImport" 
+      @generate8Way="handleGenerate8Way"
+    />
     <TextToPixelModal
       v-if="showTextToPixelModal" :isGenerating="isGenerating" :progress="generationProgress"
+      :rawPreview="rawImagePreview"
       @close="showTextToPixelModal = false" @generate="handleTextToPixelGenerate"
     />
     <SettingsModal v-if="showSettingsModal" @close="showSettingsModal = false" />
@@ -186,4 +221,30 @@ onUnmounted(() => {
 .app-container { display: flex; flex: 1; overflow: hidden; }
 .app-container.no-top-bar { height: 100vh; }
 .empty-canvas-placeholder { flex: 1; background-color: #1a1a1a; }
+
+/* Raw Preview Sidebar Styles */
+.raw-preview-sidebar {
+  width: 280px;
+  background: #252525;
+  border-left: 1px solid #333;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -5px 0 15px rgba(0,0,0,0.3);
+  z-index: 100;
+}
+.sidebar-header {
+  padding: 12px 16px;
+  background: #2a2a2a;
+  border-bottom: 1px solid #333;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.sidebar-header span { font-size: 12px; font-weight: bold; color: #007aff; text-transform: uppercase; letter-spacing: 1px; }
+.sidebar-header button { background: none; border: none; color: #888; font-size: 20px; cursor: pointer; padding: 0; line-height: 1; }
+.sidebar-header button:hover { color: white; }
+
+.sidebar-content { padding: 16px; flex: 1; overflow-y: auto; }
+.sidebar-content img { width: 100%; border: 1px solid #444; border-radius: 4px; background: #111; }
+.debug-hint { font-size: 11px; color: #666; margin-top: 12px; line-height: 1.4; font-style: italic; }
 </style>

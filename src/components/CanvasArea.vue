@@ -156,9 +156,14 @@ const draw = () => {
   const boardOffsetX = -worldW / 2;
   const boardOffsetY = -worldH / 2;
 
-  // Background
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(boardOffsetX, boardOffsetY, worldW, worldH);
+  // Background - Checkerboard Pattern
+  const checkSize = 10;
+  for (let y = 0; y < props.canvasData.height * 2; y++) {
+    for (let x = 0; x < props.canvasData.width * 2; x++) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? '#ffffff' : '#f0f0f0';
+      ctx.fillRect(boardOffsetX + x * cellSize / 2, boardOffsetY + y * cellSize / 2, cellSize / 2, cellSize / 2);
+    }
+  }
 
   // Layers
   props.canvasData.layers.forEach(layer => {

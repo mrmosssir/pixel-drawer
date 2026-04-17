@@ -14,51 +14,49 @@ Pixel Drawer 是一款基於 **Tauri v2** 與 **Vue 3** 構建的專業級像素
     *   **Hand Tool (移動)**：自由平移畫布檢視。
     *   **Selection Tool (選區)**：支援矩形選取、像素塊移動、複製 (`Cmd+C`)、貼上 (`Cmd+V`)、翻轉（水平/垂直）及 90 度旋轉。
     *   **Shape Tools**: 支援直線、矩形、圓形 preview 渲染。
+*   **AI Integration (AI 整合)**:
+    *   **Text to Pixel Art**: 支援透過文字描述生成像素畫。
+    *   **Multi-Angle 8-Way Generation**: 
+        *   支援將單張角色圖或文字描述擴展為完整的 8 方向圖層。
+        *   實作智慧切圖演算法，自動識別並提取角色。
+    *   **Multi-Engine Support**: 預設使用 **Pollinations.ai**；支援綁定 **Google Gemini 3.1 Flash** API。
 *   **Layer System (圖層系統)**:
     *   支援多圖層疊加、隱藏、鎖定。
-    *   支援圖層排序調整（上移/下移）。
-    *   專用的 Photoshop 風格圖層面板。
+    *   支援圖層排序調整。
 *   **History & Safety (撤銷與安全)**:
     *   **History**: 支援最高 **50 步** 的撤銷重做。
-    *   **Dirty Tracking**: 自動追蹤未儲存變更，在關閉檔案或切換專案時透過 **Tauri 原生對話框** 強制提示。
 *   **Canvas & Export Logic**:
-    *   **Output-Oriented**: 建立檔案時以「最終輸出尺寸」與「單格像素大小」為準，自動換算邏輯格數。
-    *   **Pixel Scale**: 畫布內建 `pixelScale` 屬性，確保匯出圖片 100% 銳利縮放。
-    *   **動態縮放**：滑鼠滾輪支援 0.1x 至 50.0x 縮放。
-*   **File Operations**:
-    *   **New/Open/Save**: 支援專屬 `.pdr` JSON 專案檔。
-    *   **Import**: 支援圖片轉像素圖，可自定義轉換後的目標解析度。
-    *   **Export**: 支援多圖層合成的 PNG 匯出，自動套用內建縮放倍率。
+    *   **Output-Oriented**: 自動換算邏輯格數。
+    *   **Pixel Scale**: 確保匯出圖片 100% 銳利縮放。
 
 ## 3. Technical Architecture (技術架構)
 
-### 3.1 Tech Stack (技術棧)
-*   **Frontend**: Vue 3 (Composition API), TypeScript, Vite, HTML5 Canvas API.
-*   **Backend**: Rust (Edition 2021), Tauri v2.
-*   **Plugins**: `@tauri-apps/plugin-dialog` (原生對話框處理)。
-*   **Shared**: `common` crate (定義了 Layer、Canvas 與 `pixel_scale` 結構)。
+### 3.1 AI 8-Way Generation Logic (8 方向生成邏輯)
+為了確保 AI 生成的 Sprite Sheet 能被精準切分，本專案實作了以下技術：
+*   **Blob Detection (連通分量偵測)**：捨棄固定網格裁切，改用 BFS 演算法尋找像素塊。
+*   **Clean Extraction (純淨提取)**：僅提取屬於特定物件的像素，避免裁切到相鄰角色的殘影。
+*   **Background Removal (智慧去背)**：
+    *   多點種子 Flood Fill 清除背景。
+    *   **Vertical Gutter Clearing**：自動偵測並打通角色間的垂直空白區。
+*   **Smart Fallback (智慧回退)**：當 AI 僅產出 3 或 4 個視角時，自動使用側面視圖補全斜向視角圖層。
+*   **Layer Appending**: 若生成尺寸與目前畫布一致，會將新圖層自動「附加」進現有專案。
 
-### 3.2 Modular Structure (模組結構)
-*   **`src/composables/useEditor.ts`**: 核心邏輯層。管理 `canvasData` (Nullable)、`isDirty` 狀態、選區與歷史紀錄。
-*   **`src/components/`**: 視圖組件層。
-    *   `TopBar.vue`: 自定義工作列（macOS 下自動隱藏以使用系統選單）。
-    *   `Sidebar.vue`: 整合工具箱與圖層區，無畫布時自動進入 `disabled` 狀態。
-    *   `NewFileModal.vue` / `ImportModal.vue`: 處理輸出尺寸與格點換算。
-*   **`common/src/lib.rs`**: 實作了帶有 `pixel_scale` 的合成演算法。
+## 4. Known Issues & Remaining Challenges (已知問題與挑戰)
 
-## 4. Development Standards (開發規範)
+### 4.1 AI 8-Way 相關
+*   **視角重疊/重複**：AI 有時會產出兩個極為相似的側面視圖，導致 `Right` 與 `Front-Right` 等圖層看起來幾乎一樣。
+*   **視角缺失**：即使 Prompt 要求 5 個視角，部分 AI 模型仍可能只產出 3 個，雖然有智慧回退機制，但精細度會下降。
+*   **自動分割過於激進**：Auto-Split 邏輯在處理非常寬的角色（如披風或長武器）時，可能會誤將單一角色切成兩半。
+*   **物件排序穩定性**：當 AI 生成的角色排列高度不一致時，由左至右的排序可能會導致視角對應錯誤（如將 Back 誤認為 Side）。
 
-### 4.1 Commands
+## 5. Development Standards (開發規範)
+
+### 5.1 Commands
 *   **初始化**: `npm install`
 *   **開發啟動**: `cargo tauri dev`
-*   **權限重置**: `sudo chown -R $(whoami) . && chmod -R 755 .`
+*   **編譯檢查**: `cd src-tauri && cargo check`
 
-### 4.2 Guidelines
-*   **安全操作**: 所有開啟新檔 (New)、讀取 (Open) 或匯入 (Import) 動作前必須呼叫 `safeProceed()` 檢查。
-*   **狀態連動**: 無畫布 (`canvasData === null`) 時，側邊欄必須維持 `disabled` 且主區域顯示空白占位。
-*   **型別同步**: 必須同步更新 `common/src/lib.rs` 與 `src/types/index.ts`（特別是 `CanvasData` 結構）。
-
-## 5. Future Roadmap (未來規劃)
-*   [ ] **圖層混合模式 (Blending Modes)**：支援正片疊底、濾色等混合效果。
-*   [ ] **自定義快捷鍵**：提供介面供使用者修改操作習慣。
-*   [ ] **動畫支援**：基於圖層或框架的像素動畫編輯功能。
+## 6. Future Roadmap (未來規劃)
+*   [ ] **圖層混合模式 (Blending Modes)**。
+*   [ ] **動畫預覽面板**（循環播放 8 方向圖層）。
+*   [ ] **手動切圖校正工具**。
