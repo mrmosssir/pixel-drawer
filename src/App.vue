@@ -146,7 +146,7 @@ onMounted(async () => {
   unlistenResize = await listen('menu-resize', () => { if (canvasData.value) showResizeModal.value = true; });
   unlistenImport = await listen('menu-import', handleImportMenu);
   unlistenTextToPixel = await listen('menu-text-to-pixel', handleTextToPixelMenu);
-  unlistenSettings = await listen('menu-settings', () => showSettingsModal.value = true);
+  unlistenSettings = await listen('menu-models', () => showSettingsModal.value = true);
   unlistenProgress = await listen<number>('generation-progress', (e) => { generationProgress.value = e.payload; });
   unlistenRawPreview = await listen<string>('raw-image-preview', (e) => { rawImagePreview.value = e.payload; });
   window.addEventListener('keydown', onKeyDown);

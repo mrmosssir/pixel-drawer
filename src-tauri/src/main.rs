@@ -263,6 +263,7 @@ async fn generate_pixel_art(
     target_width: u32,
     target_height: u32,
     pixel_scale: u32,
+    engine: String,
     api_key: String,
     multi_angle: bool,
 ) -> Result<Canvas, String> {
@@ -280,7 +281,46 @@ async fn generate_pixel_art(
     let canvas = tauri::async_runtime::spawn_blocking(move || -> Result<Canvas, String> {
         let _ = app_clone.emit("generation-progress", 10);
 
-        let image_bytes = if !api_key.is_empty() {
+        let trimmed_key = api_key.trim();
+        let image_bytes = if engine == "huggingface" {
+            // --- 3. Hugging Face Router API (FLUX.1-schnell via nscale) ---
+            let _ = app_clone.emit("generation-progress", 20);
+            let client = reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(90))
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+
+            // Use the specific Router URL from your documentation
+            let url = "https://router.huggingface.co/nscale/v1/images/generations";
+            
+            // Format body exactly as shown in the JS snippet
+            let body = serde_json::json!({ 
+                "model": "black-forest-labs/FLUX.1-schnell",
+                "prompt": final_prompt,
+                "response_format": "b64_json"
+            });
+
+            let res = client.post(url)
+                .header("Authorization", format!("Bearer {}", trimmed_key))
+                .json(&body)
+                .send()
+                .map_err(|e| format!("Hugging Face API connection error: {}", e))?;
+
+            if !res.status().is_success() {
+                let status = res.status();
+                let err_body = res.text().unwrap_or_else(|_| "Unknown error".to_string());
+                return Err(format!("HF Router API error ({}): {}", status, err_body));
+            }
+
+            // Since we requested b64_json, we need to parse the JSON response
+            let json: serde_json::Value = res.json().map_err(|e| format!("Failed to parse JSON response: {}", e))?;
+            let b64_data = json["data"][0]["b64_json"]
+                .as_str()
+                .ok_or_else(|| "HF Router API did not return b64_json in the expected format.")?;
+
+            use base64::{Engine as _, engine::general_purpose};
+            general_purpose::STANDARD.decode(b64_data).map_err(|e| format!("Failed to decode base64 image: {}", e))?
+        } else if !trimmed_key.is_empty() && trimmed_key != "null" && trimmed_key != "undefined" {
             // --- 1. Google Gemini API ---
             let _ = app_clone.emit("generation-progress", 20);
             
@@ -291,7 +331,7 @@ async fn generate_pixel_art(
 
             let url = format!(
                 "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key={}",
-                api_key
+                trimmed_key
             );
 
             let body = serde_json::json!({
@@ -593,26 +633,18 @@ async fn generate_8way_from_image(
     target_width: u32,
     target_height: u32,
     pixel_scale: u32,
+    engine: String,
     api_key: String,
 ) -> Result<Canvas, String> {
+    // 如果沒有 API Key，提示使用者此特定功能（圖轉 8 方向）需要 API Key
     if api_key.is_empty() {
-        return Err("Image-to-8way requires a Gemini API Key in Settings.".to_string());
+        return Err("「圖轉 8 方向」功能需要 API Key（請至設定中配置）。".to_string());
     }
 
     let app_clone = app.clone();
     
     let canvas = tauri::async_runtime::spawn_blocking(move || -> Result<Canvas, String> {
         let _ = app_clone.emit("generation-progress", 10);
-
-        let client = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(120))
-            .build()
-            .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
-
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key={}",
-            api_key
-        );
 
         let prompt = format!(
             "The attached image shows a character facing {}. Please create a consistent professional character turnaround sprite sheet for THIS EXACT CHARACTER. \
@@ -622,53 +654,97 @@ async fn generate_8way_from_image(
             current_direction
         );
 
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(120))
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
-        let body = serde_json::json!({
-            "contents": [{
-                "parts": [
-                    { "text": prompt },
-                    {
-                        "inlineData": {
-                            "mimeType": "image/png",
-                            "data": base64_image
-                        }
-                    }
-                ]
-            }],
-            "generationConfig": {
-                "responseModalities": ["TEXT", "IMAGE"]
+        let image_bytes = if engine == "huggingface" {
+            // --- Hugging Face Router API (SDXL via nscale) ---
+            let _ = app_clone.emit("generation-progress", 20);
+            let url = "https://router.huggingface.co/nscale/v1/images/generations";
+            
+            // Format body for Router API
+            let body = serde_json::json!({
+                "model": "stabilityai/stable-diffusion-xl-base-1.0",
+                "prompt": prompt,
+                "response_format": "b64_json"
+            });
+
+            let res = client.post(url)
+                .header("Authorization", format!("Bearer {}", api_key.trim()))
+                .json(&body)
+                .send()
+                .map_err(|e| format!("HF Router API error: {}", e))?;
+
+            if !res.status().is_success() {
+                let status = res.status();
+                let err_body = res.text().unwrap_or_else(|_| "Unknown error".to_string());
+                return Err(format!("HF Router API failed (SDXL): {} - {}", status, err_body));
             }
-        });
 
-        let _ = app_clone.emit("generation-progress", 20);
+            // Parse b64_json response
+            let json: serde_json::Value = res.json().map_err(|e| format!("Failed to parse JSON response: {}", e))?;
+            let b64_data = json["data"][0]["b64_json"]
+                .as_str()
+                .ok_or_else(|| "HF Router API did not return b64_json.")?;
 
-        let res = client.post(&url)
-            .json(&body)
-            .send()
-            .map_err(|e| format!("Gemini API error: {}", e))?;
+            use base64::{Engine as _, engine::general_purpose};
+            general_purpose::STANDARD.decode(b64_data).map_err(|e| format!("Failed to decode base64: {}", e))?
+        } else {
+            // --- Google Gemini API ---
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key={}",
+                api_key.trim()
+            );
 
-        if !res.status().is_success() {
-            return Err(format!("Gemini API error: {}", res.status()));
-        }
+            let body = serde_json::json!({
+                "contents": [{
+                    "parts": [
+                        { "text": prompt },
+                        {
+                            "inlineData": {
+                                "mimeType": "image/png",
+                                "data": base64_image
+                            }
+                        }
+                    ]
+                }],
+                "generationConfig": {
+                    "responseModalities": ["TEXT", "IMAGE"]
+                }
+            });
 
-        let json: serde_json::Value = res.json().map_err(|e| format!("Parse error: {}", e))?;
-        
-        let mut found_image = None;
-        if let Some(candidates) = json["candidates"].as_array() {
-            if let Some(parts) = candidates[0]["content"]["parts"].as_array() {
-                for part in parts {
-                    if let Some(inline_data) = part["inlineData"].as_object() {
-                        if let Some(data) = inline_data["data"].as_str() {
-                            use base64::{Engine as _, engine::general_purpose};
-                            found_image = Some(general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?);
-                            break;
+            let _ = app_clone.emit("generation-progress", 20);
+
+            let res = client.post(&url)
+                .json(&body)
+                .send()
+                .map_err(|e| format!("Gemini API error: {}", e))?;
+
+            if !res.status().is_success() {
+                return Err(format!("Gemini API error: {}", res.status()));
+            }
+
+            let json: serde_json::Value = res.json().map_err(|e| format!("Parse error: {}", e))?;
+            
+            let mut found_image = None;
+            if let Some(candidates) = json["candidates"].as_array() {
+                if let Some(parts) = candidates[0]["content"]["parts"].as_array() {
+                    for part in parts {
+                        if let Some(inline_data) = part["inlineData"].as_object() {
+                            if let Some(data) = inline_data["data"].as_str() {
+                                use base64::{Engine as _, engine::general_purpose};
+                                found_image = Some(general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?);
+                                break;
+                            }
                         }
                     }
                 }
             }
-        }
+            found_image.ok_or_else(|| "Gemini failed to generate the turnaround image.".to_string())?
+        };
 
-        let image_bytes = found_image.ok_or_else(|| "Gemini failed to generate the turnaround image.".to_string())?;
         let _ = app_clone.emit("generation-progress", 75);
 
         // --- DEBUG: Emit Raw Image ---
@@ -800,16 +876,17 @@ fn main() {
                 let save_i = MenuItem::with_id(app, "save", "Save", true, Some("Cmd+S"))?;
                 let resize_i = MenuItem::with_id(app, "resize", "Canvas Size...", true, None::<&str>)?;
                 let export_i = MenuItem::with_id(app, "export", "Export PNG...", true, Some("Cmd+E"))?;
-                let settings_i = MenuItem::with_id(app, "settings", "Settings...", true, Some("Cmd+,"))?;
                 let file_menu = Submenu::with_items(app, "File", true, &[
-                    &new_i, &open_i, &text_to_pixel_i, &import_i, &PredefinedMenuItem::separator(app)?, &save_i, &PredefinedMenuItem::separator(app)?, &resize_i, &PredefinedMenuItem::separator(app)?, &export_i, &PredefinedMenuItem::separator(app)?, &settings_i,
+                    &new_i, &open_i, &text_to_pixel_i, &import_i, &PredefinedMenuItem::separator(app)?, &save_i, &PredefinedMenuItem::separator(app)?, &resize_i, &PredefinedMenuItem::separator(app)?, &export_i,
                 ])?;
                 let undo_i = MenuItem::with_id(app, "undo", "Undo", true, Some("Cmd+Z"))?;
                 let redo_i = MenuItem::with_id(app, "redo", "Redo", true, Some("Shift+Cmd+Z"))?;
                 let edit_menu = Submenu::with_items(app, "Edit", true, &[
                     &undo_i, &redo_i, &PredefinedMenuItem::separator(app)?, &PredefinedMenuItem::cut(app, None)?, &PredefinedMenuItem::copy(app, None)?, &PredefinedMenuItem::paste(app, None)?, &PredefinedMenuItem::select_all(app, None)?,
                 ])?;
-                let menu = Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu])?;
+                let models_i = MenuItem::with_id(app, "models", "Models...", true, None::<&str>)?;
+                let settings_menu = Submenu::with_items(app, "Settings", true, &[&models_i])?;
+                let menu = Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &settings_menu])?;
                 app.set_menu(menu)?;
                 let handle = app.handle().clone();
                 app.on_menu_event(move |_app, event| match event.id().as_ref() {
@@ -820,7 +897,7 @@ fn main() {
                     "save" => { let _ = handle.emit("menu-save", ()); }
                     "resize" => { let _ = handle.emit("menu-resize", ()); }
                     "export" => { let _ = handle.emit("menu-export", ()); }
-                    "settings" => { let _ = handle.emit("menu-settings", ()); }
+                    "models" => { let _ = handle.emit("menu-models", ()); }
                     "undo" => { let _ = handle.emit("menu-undo", ()); }
                     "redo" => { let _ = handle.emit("menu-redo", ()); }
                     _ => {}

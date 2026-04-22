@@ -486,7 +486,11 @@ export function useEditor() {
   const generatePixelArt = async (prompt: string, width: number, height: number, pixelScale: number, multiAngle: boolean = false) => {
     isGenerating.value = true;
     generationProgress.value = 0;
-    const apiKey = localStorage.getItem('pixel-drawer-gemini-api-key') || '';
+    
+    const engine = localStorage.getItem('pixel-drawer-default-engine') || 'gemini';
+    const apiKey = engine === 'huggingface' 
+      ? localStorage.getItem('pixel-drawer-hf-api-key') || ''
+      : localStorage.getItem('pixel-drawer-gemini-api-key') || '';
     
     try {
       const res = await invoke<CanvasData>('generate_pixel_art', {
@@ -494,6 +498,7 @@ export function useEditor() {
         targetWidth: width,
         targetHeight: height,
         pixelScale: pixelScale,
+        engine: engine,
         apiKey: apiKey,
         multiAngle: multiAngle
       });
@@ -501,7 +506,7 @@ export function useEditor() {
         if (canvasData.value && canvasData.value.width === res.width && canvasData.value.height === res.height) {
           // If dimensions match, append layers to existing canvas (acts like "pasting" into the board)
           canvasData.value.layers.push(...res.layers);
-          activeLayerId.value = res.layers[0].id;
+          activeLayerId.value = res.layers[res.layers.length - 1].id;
           saveHistory();
         } else {
           // Otherwise, replace the whole canvas
@@ -546,7 +551,11 @@ export function useEditor() {
   const generate8WayFromImage = async (base64: string, direction: string, width: number, height: number, pixelScale: number) => {
     isGenerating.value = true;
     generationProgress.value = 0;
-    const apiKey = localStorage.getItem('pixel-drawer-gemini-api-key') || '';
+    
+    const engine = localStorage.getItem('pixel-drawer-default-engine') || 'gemini';
+    const apiKey = engine === 'huggingface' 
+      ? localStorage.getItem('pixel-drawer-hf-api-key') || ''
+      : localStorage.getItem('pixel-drawer-gemini-api-key') || '';
     
     try {
       const res = await invoke<CanvasData>('generate_8way_from_image', {
@@ -555,13 +564,14 @@ export function useEditor() {
         targetWidth: width,
         targetHeight: height,
         pixelScale: pixelScale,
+        engine: engine,
         apiKey: apiKey
       });
       if (res) {
         if (canvasData.value && canvasData.value.width === res.width && canvasData.value.height === res.height) {
           // If dimensions match, append layers (like "pasting" the character turnaround into current project)
           canvasData.value.layers.push(...res.layers);
-          activeLayerId.value = res.layers[0].id;
+          activeLayerId.value = res.layers[res.layers.length - 1].id;
           saveHistory();
         } else {
           canvasData.value = res;
