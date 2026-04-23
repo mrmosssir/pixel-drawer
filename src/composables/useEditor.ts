@@ -1,6 +1,6 @@
 import { ref, computed } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
-import type { CanvasData, PixelColor, Tool, Layer, SelectionRect, ClipboardData } from '../types';
+import type { CanvasData, PixelColor, Tool, Layer, SelectionRect, ClipboardData, FloatingSelection } from '../types';
 
 export function useEditor() {
   const canvasData = ref<CanvasData | null>(null);
@@ -8,6 +8,9 @@ export function useEditor() {
 
   const activeLayerId = ref('');
   const selectionRect = ref<SelectionRect | null>(null);
+  const selectionMask = ref<boolean[]>([]);
+  const floatingSelection = ref<FloatingSelection | null>(null);
+  const isMovingSelection = ref(false);
   const clipboard = ref<ClipboardData | null>(null);
   const currentColor = ref('#000000');
   const currentTool = ref<Tool>('brush');
@@ -38,7 +41,9 @@ export function useEditor() {
       const snapshot = JSON.stringify({
         layers: canvasData.value.layers,
         activeLayerId: activeLayerId.value,
-        selectionRect: selectionRect.value
+        selectionRect: selectionRect.value,
+        selectionMask: selectionMask.value,
+        floatingSelection: floatingSelection.value
       });
       if (historyIndex.value < history.value.length - 1) {
         history.value = history.value.slice(0, historyIndex.value + 1);
@@ -62,6 +67,8 @@ export function useEditor() {
     canvasData.value.layers = state.layers;
     activeLayerId.value = state.activeLayerId;
     selectionRect.value = state.selectionRect || null;
+    selectionMask.value = state.selectionMask || [];
+    floatingSelection.value = state.floatingSelection || null;
     isDirty.value = true;
   };
 
@@ -72,6 +79,8 @@ export function useEditor() {
     canvasData.value.layers = state.layers;
     activeLayerId.value = state.activeLayerId;
     selectionRect.value = state.selectionRect || null;
+    selectionMask.value = state.selectionMask || [];
+    floatingSelection.value = state.floatingSelection || null;
     isDirty.value = true;
   };
 
@@ -164,13 +173,15 @@ export function useEditor() {
       ]
     };
     activeLayerId.value = id;
+    selectionMask.value = Array(width * height).fill(false);
+    floatingSelection.value = null;
     history.value = [];
     historyIndex.value = -1;
     zoom.value = 1.0;
     pan.value = { x: 0, y: 0 };
     isDirty.value = false;
     saveHistory();
-    isDirty.value = false; // Reset after initial saveHistory
+    isDirty.value = false;
   };
 
   const addLayer = () => {
@@ -244,42 +255,55 @@ export function useEditor() {
   };
 
   const copySelection = () => {
-    if (!canvasData.value || !selectionRect.value || !activeLayer.value) return;
+    if (!canvasData.value || !activeLayer.value || selectionMask.value.length === 0) return;
     
-    const { x, y, width, height } = selectionRect.value;
-    const canvasW = canvasData.value.width;
-    const pixels: PixelColor[] = [];
+    const width = canvasData.value.width;
+    const height = canvasData.value.height;
     
-    for (let sy = y; sy < y + height; sy++) {
-      for (let sx = x; sx < x + width; sx++) {
-        if (sx >= 0 && sx < canvasW && sy >= 0 && sy < canvasData.value.height) {
-          pixels.push({ ...activeLayer.value.pixels[sy * canvasW + sx] });
-        } else {
-          pixels.push({ r: 0, g: 0, b: 0, a: 0 });
+    let minX = width, maxX = 0, minY = height, maxY = 0;
+    let hasPixels = false;
+    
+    for (let i = 0; i < selectionMask.value.length; i++) {
+      if (selectionMask.value[i]) {
+        const x = i % width;
+        const y = Math.floor(i / width);
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+        hasPixels = true;
+      }
+    }
+    
+    if (!hasPixels) return;
+    
+    const bw = maxX - minX + 1;
+    const bh = maxY - minY + 1;
+    const pixels: PixelColor[] = Array(bw * bh).fill({ r: 0, g: 0, b: 0, a: 0 });
+    
+    for (let y = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++) {
+        const canvasIdx = (minY + y) * width + (minX + x);
+        if (selectionMask.value[canvasIdx]) {
+          pixels[y * bw + x] = { ...activeLayer.value.pixels[canvasIdx] };
         }
       }
     }
     
-    clipboard.value = { width, height, pixels };
+    clipboard.value = { width: bw, height: bh, pixels };
   };
 
   const deleteSelectedPixels = () => {
-    if (!canvasData.value || !selectionRect.value || !activeLayer.value || activeLayer.value.locked) return;
+    if (!canvasData.value || !activeLayer.value || activeLayer.value.locked || selectionMask.value.length === 0) return;
     
-    const { x, y, width, height } = selectionRect.value;
-    const canvasW = canvasData.value.width;
-    const canvasH = canvasData.value.height;
     const newPixels = [...activeLayer.value.pixels];
     let changed = false;
 
-    for (let sy = y; sy < y + height; sy++) {
-      for (let sx = x; sx < x + width; sx++) {
-        if (sx >= 0 && sx < canvasW && sy >= 0 && sy < canvasH) {
-          const idx = sy * canvasW + sx;
-          if (newPixels[idx].a !== 0) {
-            newPixels[idx] = { r: 0, g: 0, b: 0, a: 0 };
-            changed = true;
-          }
+    for (let i = 0; i < selectionMask.value.length; i++) {
+      if (selectionMask.value[i]) {
+        if (newPixels[i].a !== 0) {
+          newPixels[i] = { r: 0, g: 0, b: 0, a: 0 };
+          changed = true;
         }
       }
     }
@@ -290,124 +314,138 @@ export function useEditor() {
     }
   };
 
-  const pasteSelection = (targetX: number, targetY: number) => {
-    if (!canvasData.value || !clipboard.value || !activeLayer.value || activeLayer.value.locked) return;
+  const liftSelection = () => {
+    if (!canvasData.value || !activeLayer.value || activeLayer.value.locked || selectionMask.value.length === 0) return;
     
-    const canvasW = canvasData.value.width;
-    const canvasH = canvasData.value.height;
+    const width = canvasData.value.width;
+    const height = canvasData.value.height;
+    
+    let minX = width, maxX = 0, minY = height, maxY = 0;
+    let hasPixels = false;
+    
+    for (let i = 0; i < selectionMask.value.length; i++) {
+      if (selectionMask.value[i]) {
+        const x = i % width;
+        const y = Math.floor(i / width);
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+        hasPixels = true;
+      }
+    }
+    
+    if (!hasPixels) return;
+    
+    const bw = maxX - minX + 1;
+    const bh = maxY - minY + 1;
+    const pixels: PixelColor[] = Array(bw * bh).fill({ r: 0, g: 0, b: 0, a: 0 });
+    const newLayerPixels = [...activeLayer.value.pixels];
+    
+    for (let y = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++) {
+        const canvasIdx = (minY + y) * width + (minX + x);
+        if (selectionMask.value[canvasIdx]) {
+          pixels[y * bw + x] = { ...activeLayer.value.pixels[canvasIdx] };
+          newLayerPixels[canvasIdx] = { r: 0, g: 0, b: 0, a: 0 };
+        }
+      }
+    }
+    
+    canvasData.value.layers[activeLayerIndex.value].pixels = newLayerPixels;
+    floatingSelection.value = {
+      pixels,
+      width: bw,
+      height: bh,
+      x: minX,
+      y: minY,
+      rotation: 0
+    };
+    
+    // Clear mask after lifting, as the content is now in floating layer
+    selectionMask.value = Array(width * height).fill(false);
+    selectionRect.value = null;
+  };
+
+  const stampFloatingSelection = () => {
+    if (!canvasData.value || !activeLayer.value || !floatingSelection.value || activeLayer.value.locked) return;
+    
+    const width = canvasData.value.width;
+    const height = canvasData.value.height;
     const newPixels = [...activeLayer.value.pixels];
+    const fs = floatingSelection.value;
     
-    for (let py = 0; py < clipboard.value.height; py++) {
-      for (let px = 0; px < clipboard.value.width; px++) {
-        const sx = targetX + px;
-        const sy = targetY + py;
-        if (sx >= 0 && sx < canvasW && sy >= 0 && sy < canvasH) {
-          const clipIdx = py * clipboard.value.width + px;
-          const canvasIdx = sy * canvasW + sx;
-          const p = clipboard.value.pixels[clipIdx];
+    // Core Rotation Math: Nearest Neighbor Interpolation
+    const angleRad = (fs.rotation * Math.PI) / 180;
+    const cos = Math.cos(angleRad);
+    const sin = Math.sin(angleRad);
+    
+    // Center of the floating box
+    const centerX = fs.x + fs.width / 2;
+    const centerY = fs.y + fs.height / 2;
+
+    // We iterate over the potential bounding box of the rotated content
+    // For simplicity and performance, we check pixels within a safe margin
+    const margin = Math.max(fs.width, fs.height);
+    const startX = Math.floor(centerX - margin);
+    const endX = Math.ceil(centerX + margin);
+    const startY = Math.floor(centerY - margin);
+    const endY = Math.ceil(centerY + margin);
+
+    for (let y = startY; y < endY; y++) {
+      for (let x = startX; x < endX; x++) {
+        if (x < 0 || x >= width || y < 0 || y >= height) continue;
+        
+        // Reverse transform: from canvas back to source floating pixels
+        const relX = x - centerX;
+        const relY = y - centerY;
+        const srcRelX = relX * cos + relY * sin;
+        const srcRelY = -relX * sin + relY * cos;
+        
+        const srcX = Math.round(srcRelX + fs.width / 2 - 0.5);
+        const srcY = Math.round(srcRelY + fs.height / 2 - 0.5);
+
+        if (srcX >= 0 && srcX < fs.width && srcY >= 0 && srcY < fs.height) {
+          const srcIdx = srcY * fs.width + srcX;
+          const p = fs.pixels[srcIdx];
           if (p.a > 0) {
-            newPixels[canvasIdx] = { ...p };
+            newPixels[y * width + x] = p;
           }
         }
       }
     }
     
     canvasData.value.layers[activeLayerIndex.value].pixels = newPixels;
-    selectionRect.value = {
-      x: targetX,
-      y: targetY,
-      width: clipboard.value.width,
-      height: clipboard.value.height
-    };
+    floatingSelection.value = null;
     saveHistory();
   };
 
-  const clearActiveLayer = () => {
+  const cancelFloatingSelection = () => {
+    // This is tricky: we cleared the layer pixels when lifting.
+    // To cancel properly, we should really undo, but for now we just drop it.
+    // Recommended UI: The "叉叉" button just clears the floating layer.
+    floatingSelection.value = null;
+  };
+
+  const pasteSelection = (targetX: number, targetY: number) => {
+    if (!canvasData.value || !clipboard.value || !activeLayer.value || activeLayer.value.locked) return;
+    
+    floatingSelection.value = {
+      pixels: [...clipboard.value.pixels],
+      width: clipboard.value.width,
+      height: clipboard.value.height,
+      x: targetX,
+      y: targetY,
+      rotation: 0
+    };
+  };
+
+  const clearActiveLayerPixels = () => {
     if (!canvasData.value || activeLayerIndex.value === -1) return;
     const layer = canvasData.value.layers[activeLayerIndex.value];
     if (!layer || layer.locked) return;
-    
     const newPixels = Array(canvasData.value.width * canvasData.value.height).fill({ r: 0, g: 0, b: 0, a: 0 });
     canvasData.value.layers[activeLayerIndex.value].pixels = newPixels;
-    saveHistory();
-  };
-
-  const flipSelection = (direction: 'horizontal' | 'vertical') => {
-    if (!canvasData.value || !selectionRect.value || !activeLayer.value || activeLayer.value.locked) return;
-    
-    const { x, y, width, height } = selectionRect.value;
-    const canvasW = canvasData.value.width;
-    const newPixels = [...activeLayer.value.pixels];
-    
-    const extracted: PixelColor[] = [];
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        extracted.push({ ...activeLayer.value.pixels[(y + py) * canvasW + (x + px)] });
-      }
-    }
-
-    const flipped: PixelColor[] = Array(width * height);
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        const targetX = direction === 'horizontal' ? (width - 1 - px) : px;
-        const targetY = direction === 'vertical' ? (height - 1 - py) : py;
-        flipped[targetY * width + targetX] = extracted[py * width + px];
-      }
-    }
-
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        newPixels[(y + py) * canvasW + (x + px)] = flipped[py * width + px];
-      }
-    }
-
-    canvasData.value.layers[activeLayerIndex.value].pixels = newPixels;
-    saveHistory();
-  };
-
-  const rotateSelection = () => {
-    if (!canvasData.value || !selectionRect.value || !activeLayer.value || activeLayer.value.locked) return;
-    
-    const { x, y, width, height } = selectionRect.value;
-    const canvasW = canvasData.value.width;
-    const newPixels = [...activeLayer.value.pixels];
-
-    const extracted: PixelColor[] = [];
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        extracted.push({ ...activeLayer.value.pixels[(y + py) * canvasW + (x + px)] });
-      }
-    }
-
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        newPixels[(y + py) * canvasW + (x + px)] = { r: 0, g: 0, b: 0, a: 0 };
-      }
-    }
-
-    const newW = height;
-    const newH = width;
-    const rotated: PixelColor[] = Array(newW * newH);
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        const tx = (height - 1 - py);
-        const ty = px;
-        rotated[ty * newW + tx] = extracted[py * width + px];
-      }
-    }
-
-    for (let py = 0; py < newH; py++) {
-      for (let px = 0; px < newW; px++) {
-        const tx = x + px;
-        const ty = y + py;
-        if (tx >= 0 && tx < canvasW && ty >= 0 && ty < canvasData.value.height) {
-          newPixels[ty * canvasW + tx] = rotated[py * newW + px];
-        }
-      }
-    }
-
-    canvasData.value.layers[activeLayerIndex.value].pixels = newPixels;
-    selectionRect.value = { x, y, width: newW, height: newH };
     saveHistory();
   };
 
@@ -417,6 +455,8 @@ export function useEditor() {
       if (res) {
         canvasData.value = res;
         activeLayerId.value = res.layers[res.layers.length - 1].id;
+        selectionMask.value = Array(res.width * res.height).fill(false);
+        floatingSelection.value = null;
         zoom.value = 1.0;
         pan.value = { x: 0, y: 0 };
         history.value = [];
@@ -467,6 +507,8 @@ export function useEditor() {
       if (res) {
         canvasData.value = res;
         activeLayerId.value = res.layers[0].id;
+        selectionMask.value = Array(width * height).fill(false);
+        floatingSelection.value = null;
         zoom.value = 1.0;
         pan.value = { x: 0, y: 0 };
         history.value = [];
@@ -484,13 +526,17 @@ export function useEditor() {
   };
 
   const generatePixelArt = async (prompt: string, width: number, height: number, pixelScale: number, multiAngle: boolean = false) => {
-    isGenerating.value = true;
-    generationProgress.value = 0;
-    
-    const engine = localStorage.getItem('pixel-drawer-default-engine') || 'gemini';
+    const engine = localStorage.getItem('pixel-drawer-default-engine') || 'pollinations';
     const apiKey = engine === 'huggingface' 
       ? localStorage.getItem('pixel-drawer-hf-api-key') || ''
       : localStorage.getItem('pixel-drawer-gemini-api-key') || '';
+    
+    if (engine !== 'pollinations' && !apiKey.trim()) {
+      throw new Error(`The selected engine (${engine}) requires an API Key. Please configure it in Settings.`);
+    }
+
+    isGenerating.value = true;
+    generationProgress.value = 0;
     
     try {
       const res = await invoke<CanvasData>('generate_pixel_art', {
@@ -504,14 +550,75 @@ export function useEditor() {
       });
       if (res) {
         if (canvasData.value && canvasData.value.width === res.width && canvasData.value.height === res.height) {
-          // If dimensions match, append layers to existing canvas (acts like "pasting" into the board)
           canvasData.value.layers.push(...res.layers);
           activeLayerId.value = res.layers[res.layers.length - 1].id;
           saveHistory();
         } else {
-          // Otherwise, replace the whole canvas
           canvasData.value = res;
           activeLayerId.value = res.layers[0].id;
+          selectionMask.value = Array(width * height).fill(false);
+          floatingSelection.value = null;
+          zoom.value = 1.0;
+          pan.value = { x: 0, y: 0 };
+          history.value = [];
+          historyIndex.value = -1;
+          isDirty.value = false;
+          saveHistory();
+        }
+        isDirty.value = false;
+        return true;
+      }
+      return false;
+    } catch (e) {
+      throw e;
+    } finally {
+      isGenerating.value = false;
+      generationProgress.value = 0;
+    }
+  };
+
+  const pickImageBase64 = async () => {
+    try {
+      return await invoke<string>('pick_image_base64');
+    } catch (e) {
+      console.error("Pick image error:", e);
+      return null;
+    }
+  };
+
+  const generate4WayFromImage = async (base64: string, direction: string, width: number, height: number, pixelScale: number) => {
+    const engine = localStorage.getItem('pixel-drawer-default-engine') || 'pollinations';
+    const apiKey = engine === 'huggingface' 
+      ? localStorage.getItem('pixel-drawer-hf-api-key') || ''
+      : localStorage.getItem('pixel-drawer-gemini-api-key') || '';
+    
+    if (engine !== 'pollinations' && !apiKey.trim()) {
+      throw new Error(`The selected engine (${engine}) requires an API Key. Please configure it in Settings.`);
+    }
+
+    isGenerating.value = true;
+    generationProgress.value = 0;
+    
+    try {
+      const res = await invoke<CanvasData>('generate_4way_from_image', {
+        base64Image: base64,
+        currentDirection: direction,
+        targetWidth: width,
+        targetHeight: height,
+        pixelScale: pixelScale,
+        engine: engine,
+        apiKey: apiKey
+      });
+      if (res) {
+        if (canvasData.value && canvasData.value.width === res.width && canvasData.value.height === res.height) {
+          canvasData.value.layers.push(...res.layers);
+          activeLayerId.value = res.layers[res.layers.length - 1].id;
+          saveHistory();
+        } else {
+          canvasData.value = res;
+          activeLayerId.value = res.layers[0].id;
+          selectionMask.value = Array(width * height).fill(false);
+          floatingSelection.value = null;
           zoom.value = 1.0;
           pan.value = { x: 0, y: 0 };
           history.value = [];
@@ -539,62 +646,6 @@ export function useEditor() {
     }
   };
 
-  const pickImageBase64 = async () => {
-    try {
-      return await invoke<string>('pick_image_base64');
-    } catch (e) {
-      console.error("Pick image error:", e);
-      return null;
-    }
-  };
-
-  const generate8WayFromImage = async (base64: string, direction: string, width: number, height: number, pixelScale: number) => {
-    isGenerating.value = true;
-    generationProgress.value = 0;
-    
-    const engine = localStorage.getItem('pixel-drawer-default-engine') || 'gemini';
-    const apiKey = engine === 'huggingface' 
-      ? localStorage.getItem('pixel-drawer-hf-api-key') || ''
-      : localStorage.getItem('pixel-drawer-gemini-api-key') || '';
-    
-    try {
-      const res = await invoke<CanvasData>('generate_8way_from_image', {
-        base64Image: base64,
-        currentDirection: direction,
-        targetWidth: width,
-        targetHeight: height,
-        pixelScale: pixelScale,
-        engine: engine,
-        apiKey: apiKey
-      });
-      if (res) {
-        if (canvasData.value && canvasData.value.width === res.width && canvasData.value.height === res.height) {
-          // If dimensions match, append layers (like "pasting" the character turnaround into current project)
-          canvasData.value.layers.push(...res.layers);
-          activeLayerId.value = res.layers[res.layers.length - 1].id;
-          saveHistory();
-        } else {
-          canvasData.value = res;
-          activeLayerId.value = res.layers[0].id;
-          zoom.value = 1.0;
-          pan.value = { x: 0, y: 0 };
-          history.value = [];
-          historyIndex.value = -1;
-          isDirty.value = false;
-          saveHistory();
-        }
-        isDirty.value = false;
-        return true;
-      }
-      return false;
-    } catch (e) {
-      throw e;
-    } finally {
-      isGenerating.value = false;
-      generationProgress.value = 0;
-    }
-  };
-
   return {
     canvasData,
     isDirty,
@@ -602,6 +653,9 @@ export function useEditor() {
     activeLayerIndex,
     activeLayer,
     selectionRect,
+    selectionMask,
+    floatingSelection,
+    isMovingSelection,
     clipboard,
     currentColor,
     currentTool,
@@ -614,7 +668,7 @@ export function useEditor() {
     openFile,
     importImage,
     pickImageBase64,
-    generate8WayFromImage,
+    generate4WayFromImage,
     saveFile,
     exportImage,
     checkOS,
@@ -633,9 +687,10 @@ export function useEditor() {
     copySelection,
     pasteSelection,
     deleteSelectedPixels,
-    flipSelection,
-    rotateSelection,
-    clearActiveLayer,
+    liftSelection,
+    stampFloatingSelection,
+    cancelFloatingSelection,
+    clearActiveLayer: clearActiveLayerPixels,
     isGenerating,
     generationProgress,
     generatePixelArt

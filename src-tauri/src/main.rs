@@ -95,25 +95,31 @@ fn make_background_transparent(img: &mut RgbaImage) {
     let mut visited = vec![vec![false; h as usize]; w as usize];
     let mut queue = std::collections::VecDeque::new();
 
-    // 1. Add seeds from edges AND potential gutters in a 3x2 grid
-    let seeds = [
-        (0, 0), (w-1, 0), (0, h-1), (w-1, h-1),
-        (w/3, 0), (2*w/3, 0), (w/3, h-1), (2*w/3, h-1),
-        (0, h/2), (w-1, h/2)
-    ];
-
-    for (sx, sy) in seeds {
-        if sx < w && sy < h && !visited[sx as usize][sy as usize] {
-            let p = img.get_pixel(sx, sy);
-            // AI background is usually very bright (>230)
-            if p[0] > 230 && p[1] > 230 && p[2] > 230 {
-                queue.push_back((sx, sy));
-                visited[sx as usize][sy as usize] = true;
+    // 1. Add seeds from ALL edges to ensure background is caught
+    for x in 0..w {
+        for y in [0, h - 1] {
+            if !visited[x as usize][y as usize] {
+                let p = img.get_pixel(x, y);
+                if p[0] > 220 && p[1] > 220 && p[2] > 220 {
+                    queue.push_back((x, y));
+                    visited[x as usize][y as usize] = true;
+                }
+            }
+        }
+    }
+    for y in 0..h {
+        for x in [0, w - 1] {
+            if !visited[x as usize][y as usize] {
+                let p = img.get_pixel(x, y);
+                if p[0] > 220 && p[1] > 220 && p[2] > 220 {
+                    queue.push_back((x, y));
+                    visited[x as usize][y as usize] = true;
+                }
             }
         }
     }
 
-    // 2. Flood fill with a more relaxed threshold (220) to catch shadows/gradients
+    // 2. Flood fill with a more relaxed threshold (210) to catch shadows/gradients
     while let Some((cx, cy)) = queue.pop_front() {
         img.put_pixel(cx, cy, Rgba([0, 0, 0, 0]));
 
@@ -128,7 +134,8 @@ fn make_background_transparent(img: &mut RgbaImage) {
                 let uy = ny as u32;
                 if !visited[ux as usize][uy as usize] {
                     let p = img.get_pixel(ux, uy);
-                    if p[0] > 220 && p[1] > 220 && p[2] > 220 {
+                    // AI background is usually light. 210 is safe for sprites.
+                    if p[0] > 210 && p[1] > 210 && p[2] > 210 {
                         visited[ux as usize][uy as usize] = true;
                         queue.push_back((ux, uy));
                     }
@@ -137,123 +144,68 @@ fn make_background_transparent(img: &mut RgbaImage) {
         }
     }
 
-    // 3. Vertical Gutter Clearing (DISABLED or set to ULTRA-SAFE 99%)
-    // Let's rely on Blob Detection instead, as it's more reliable for different character widths.
+    // 3. Vertical Gutter Clearing - SAFER SEPARATION
+    // If a column is VERY light/transparent, wipe it. 
+    // We use a higher threshold (90%) to avoid cutting legs that might be close to gutters.
     for x in 0..w {
-        let mut white_count = 0;
+        let mut empty_or_white = 0;
         for y in 0..h {
             let p = img.get_pixel(x, y);
-            if p[0] > 235 && p[1] > 235 && p[2] > 235 {
-                white_count += 1;
+            if p[3] == 0 || (p[0] > 220 && p[1] > 220 && p[2] > 220) {
+                empty_or_white += 1;
             }
         }
-        if white_count > (h * 99 / 100) {
+        if empty_or_white > (h * 90 / 100) {
             for y in 0..h {
                 img.put_pixel(x, y, Rgba([0, 0, 0, 0]));
             }
         }
     }
 
-    // 4. Final safety pass...
+    // 4. Final Pass: pure absolute white removal
     for y in 0..h {
         for x in 0..w {
             let p = img.get_pixel(x, y);
-            if p[3] > 0 && p[0] > 250 && p[1] > 250 && p[2] > 250 {
+            if p[3] > 0 && p[0] > 245 && p[1] > 245 && p[2] > 245 {
                 img.put_pixel(x, y, Rgba([0, 0, 0, 0]));
             }
         }
     }
 }
 
-/// Finds all connected non-transparent blobs and extracts them as independent images.
-/// This ensures that even if two characters' bounding boxes overlap, their pixels remain isolated.
+/// Extracts objects by finding the total content area and slicing it into 3 vertical columns.
+/// This is more robust against overlapping sprites than connected component detection.
 fn find_and_extract_objects(img: &RgbaImage) -> Vec<RgbaImage> {
     let (w, h) = img.dimensions();
-    let mut visited = vec![vec![false; h as usize]; w as usize];
-    let mut metadata = Vec::new(); // Store (y, x, image) for sorting
+    
+    // 1. Find the global bounding box of all non-transparent content
+    let (min_x, min_y, bw, bh) = get_content_bbox(img);
+    if bw < 50 || bh < 50 { return vec![]; } // Too small, likely noise
 
-    for y in 0..h {
-        for x in 0..w {
-            let p = img.get_pixel(x, y);
-            if p[3] > 0 && !visited[x as usize][y as usize] {
-                // Found a new object, start BFS
-                let mut pixels = Vec::new();
-                let mut min_x = x;
-                let mut max_x = x;
-                let mut min_y = y;
-                let mut max_y = y;
-                
-                let mut queue = std::collections::VecDeque::new();
-                queue.push_back((x, y));
-                visited[x as usize][y as usize] = true;
+    // 2. Forced Spatial Slicing: Divide the content area into 3 equal columns
+    let col_w = bw / 3;
+    let mut results = Vec::new();
 
-                while let Some((cx, cy)) = queue.pop_front() {
-                    pixels.push((cx, cy));
-                    min_x = min_x.min(cx);
-                    max_x = max_x.max(cx);
-                    min_y = min_y.min(cy);
-                    max_y = max_y.max(cy);
+    for i in 0..3 {
+        let start_x = min_x + i * col_w;
+        // The last column takes all remaining pixels to avoid rounding issues
+        let end_x = if i == 2 { min_x + bw } else { start_x + col_w };
+        let actual_w = end_x - start_x;
 
-                    let neighbors = [
-                        (cx as i32 + 1, cy as i32), (cx as i32 - 1, cy as i32),
-                        (cx as i32, cy as i32 + 1), (cx as i32, cy as i32 - 1)
-                    ];
-
-                    for (nx, ny) in neighbors {
-                        if nx >= 0 && nx < w as i32 && ny >= 0 && ny < h as i32 {
-                            let ux = nx as u32;
-                            let uy = ny as u32;
-                            if !visited[ux as usize][uy as usize] && img.get_pixel(ux, uy)[3] > 0 {
-                                visited[ux as usize][uy as usize] = true;
-                                queue.push_back((ux, uy));
-                            }
-                        }
-                    }
-                }
-                
-                let bw = max_x - min_x + 1;
-                let bh = max_y - min_y + 1;
-                
-                // Filter out noise
-                if bw > 15 && bh > 15 {
-                    // CREATE CLEAN IMAGE: Only copy pixels belonging to THIS blob
-                    let mut obj_img = RgbaImage::new(bw, bh);
-                    for (px, py) in pixels {
-                        let rgba = img.get_pixel(px, py);
-                        obj_img.put_pixel(px - min_x, py - min_y, *rgba);
-                    }
-                    metadata.push((min_y, min_x, obj_img));
+        let mut col_img = RgbaImage::new(actual_w, bh);
+        for py in 0..bh {
+            for px in 0..actual_w {
+                let src_x = start_x + px;
+                let src_y = min_y + py;
+                if src_x < w && src_y < h {
+                    col_img.put_pixel(px, py, *img.get_pixel(src_x, src_y));
                 }
             }
         }
-    }
-    
-    // Sort all detected objects by area (descending) and take the top 5
-    // This ignores small noise and focuses on the actual characters
-    metadata.sort_by(|a, b| {
-        let area_a = a.2.width() * a.2.height();
-        let area_b = b.2.width() * b.2.height();
-        area_b.cmp(&area_a)
-    });
-
-    let mut top_5 = metadata.into_iter().take(5).collect::<Vec<_>>();
-
-    // Now sort these 5 characters strictly from left to right for correct direction mapping
-    top_5.sort_by(|a, b| a.1.cmp(&b.1));
-
-    let mut result = Vec::new();
-    for (_, _, mut char_img) in top_5 {
-        // AUTO-SPLIT: If a character object is too wide, it likely contains two characters
-        // We take only the center-most part or the first half if it's huge
-        let (cw, ch) = char_img.dimensions();
-        if cw > (ch as f32 * 1.2) as u32 {
-            let half_w = cw / 2;
-            char_img = image::DynamicImage::ImageRgba8(char_img).crop_imm(0, 0, half_w, ch).to_rgba8();
-        }
-        result.push(char_img);
+        results.push(col_img);
     }
 
-    result
+    results
 }
 
 #[tauri::command]
@@ -273,7 +225,10 @@ async fn generate_pixel_art(
     // Enhance prompt if multi-angle is requested
     if multi_angle {
         final_prompt = format!(
-            "{}. Create a character turnaround sprite sheet with 5 DIFFERENT views in ONE SINGLE HORIZONTAL ROW. Order from LEFT TO RIGHT: 1:Front, 2:Front-Right (45 deg), 3:Right (90 deg), 4:Back-Right (135 deg), 5:Back (180 deg). Characters must be full-body, centered, and isolated. DO NOT SKIP ANY VIEW. Plain white or transparent background.",
+            "A triptych of 3 separate vertical panels showing 3 different angles of a {}. \
+            Panel 1: side profile view. Panel 2: front facing view. Panel 3: back facing view. \
+            Consistent character design, identical height, full body. \
+            Pure solid white background, high contrast, NO extra characters, NO clutter.",
             prompt
         );
     }
@@ -283,21 +238,18 @@ async fn generate_pixel_art(
 
         let trimmed_key = api_key.trim();
         let image_bytes = if engine == "huggingface" {
-            // --- 3. Hugging Face Router API (FLUX.1-schnell via nscale) ---
+            // --- 3. Hugging Face Router API (fal-ai/qwen-image) ---
             let _ = app_clone.emit("generation-progress", 20);
             let client = reqwest::blocking::Client::builder()
                 .timeout(std::time::Duration::from_secs(90))
                 .build()
                 .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
-            // Use the specific Router URL from your documentation
-            let url = "https://router.huggingface.co/nscale/v1/images/generations";
+            // Use the fal-ai Qwen-Image Router URL
+            let url = "https://router.huggingface.co/fal-ai/fal-ai/qwen-image?_subdomain=queue";
             
-            // Format body exactly as shown in the JS snippet
             let body = serde_json::json!({ 
-                "model": "black-forest-labs/FLUX.1-schnell",
-                "prompt": final_prompt,
-                "response_format": "b64_json"
+                "prompt": final_prompt
             });
 
             let res = client.post(url)
@@ -309,17 +261,79 @@ async fn generate_pixel_art(
             if !res.status().is_success() {
                 let status = res.status();
                 let err_body = res.text().unwrap_or_else(|_| "Unknown error".to_string());
-                return Err(format!("HF Router API error ({}): {}", status, err_body));
+                return Err(format!("HF Router API (Qwen) error ({}): {}", status, err_body));
             }
 
-            // Since we requested b64_json, we need to parse the JSON response
-            let json: serde_json::Value = res.json().map_err(|e| format!("Failed to parse JSON response: {}", e))?;
-            let b64_data = json["data"][0]["b64_json"]
-                .as_str()
-                .ok_or_else(|| "HF Router API did not return b64_json in the expected format.")?;
+            let status = res.status();
+            let content_type = res.headers().get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
 
-            use base64::{Engine as _, engine::general_purpose};
-            general_purpose::STANDARD.decode(b64_data).map_err(|e| format!("Failed to decode base64 image: {}", e))?
+            let res_bytes = res.bytes().map(|b| b.to_vec()).map_err(|e| format!("Failed to read HF response: {}", e))?;
+            
+            // --- DEBUG: Log to console for dev to see ---
+            println!("[HF Debug] Status: {}, Content-Type: {}", status, content_type);
+            if res_bytes.len() < 500 {
+                if let Ok(text) = std::str::from_utf8(&res_bytes) {
+                    println!("[HF Debug] Body: {}", text);
+                }
+            }
+
+            let mut final_bytes = res_bytes.clone();
+            
+            // If it's JSON or not an image content type, try to parse it
+            if content_type.contains("application/json") || res_bytes.starts_with(b"{") {
+                if let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&res_bytes) {
+                    // --- 1. Handle Queue / Polling Logic ---
+                    if json["status"] == "IN_QUEUE" || json["status"] == "IN_PROGRESS" {
+                        if let Some(status_url_raw) = json["status_url"].as_str() {
+                            let status_url = status_url_raw.to_string(); // Clone to owned String to release borrow
+                            println!("[HF Debug] Request in queue. Polling: {}", status_url);
+                            let mut completed = false;
+                            let mut retry_count = 0;
+                            let max_retries = 30; // Max 60 seconds (30 * 2s)
+
+                            while !completed && retry_count < max_retries {
+                                std::thread::sleep(std::time::Duration::from_secs(2));
+                                let poll_res = client.get(&status_url)
+                                    .header("Authorization", format!("Bearer {}", api_key.trim()))
+                                    .send()
+                                    .map_err(|e| format!("Polling error: {}", e))?;
+                                
+                                if let Ok(poll_json) = poll_res.json::<serde_json::Value>() {
+                                    json = poll_json;
+                                    if json["status"] == "COMPLETED" {
+                                        completed = true;
+                                        println!("[HF Debug] Request completed!");
+                                    } else {
+                                        println!("[HF Debug] Still in queue... ({})", json["status"]);
+                                    }
+                                }
+                                retry_count += 1;
+                            }
+                            if !completed {
+                                return Err("AI generation timed out in queue.".to_string());
+                            }
+                        }
+                    }
+
+                    // --- 2. Extract URL from final JSON ---
+                    let found_url = json["image"]["url"].as_str()
+                        .or_else(|| json["images"][0]["url"].as_str())
+                        .or_else(|| json["url"].as_str());
+
+                    if let Some(url) = found_url {
+                        println!("[HF Debug] Downloading image from: {}", url);
+                        let image_res = reqwest::blocking::get(url)
+                            .map_err(|e| format!("Failed to download image from URL: {}", e))?;
+                        final_bytes = image_res.bytes().map(|b| b.to_vec()).map_err(|e| e.to_string())?;
+                    } else if let Some(err) = json["error"].as_str() {
+                        return Err(format!("HF API Error: {}", err));
+                    }
+                }
+            }
+            final_bytes
         } else if !trimmed_key.is_empty() && trimmed_key != "null" && trimmed_key != "undefined" {
             // --- 1. Google Gemini API ---
             let _ = app_clone.emit("generation-progress", 20);
@@ -469,7 +483,6 @@ async fn generate_pixel_art(
                 let new_w = (char_img.width() as f32 * global_scale) as u32;
                 let new_h = (char_img.height() as f32 * global_scale) as u32;
                 
-                // Use DynamicImage for resizing
                 let dynamic_char = image::DynamicImage::ImageRgba8(char_img);
                 let resized_char = dynamic_char.resize(new_w, new_h, image::imageops::FilterType::Nearest);
                 
@@ -480,38 +493,24 @@ async fn generate_pixel_art(
                 processed_angle_images.push(image::DynamicImage::ImageRgba8(target_canvas));
             }
 
-            // SMART FALLBACK: If AI only gave 3 views (Front, Side, Back), map them sensibly
-            if processed_angle_images.len() == 3 {
-                let front = processed_angle_images[0].clone();
-                let side = processed_angle_images[1].clone();
-                let back = processed_angle_images[2].clone();
-                processed_angle_images = vec![
-                    front.clone(), // 0: Front
-                    side.clone(),  // 1: Front-Right (Fallback to Side)
-                    side.clone(),  // 2: Right
-                    side.clone(),  // 3: Back-Right (Fallback to Side)
-                    back.clone(),  // 4: Back
-                ];
-            } else if processed_angle_images.len() == 4 {
-                // If 4 views, likely Front, Front-Right, Right, Back
-                let back = processed_angle_images[3].clone();
-                processed_angle_images.insert(3, processed_angle_images[2].clone()); // Duplicate Right to Back-Right
-            } else if processed_angle_images.len() < 3 && !processed_angle_images.is_empty() {
-                while processed_angle_images.len() < 5 {
-                    processed_angle_images.push(processed_angle_images[0].clone());
-                }
-            }
-
-            let final_order = [
-                (0, false, "Front"), (1, false, "Front-Right"), (2, false, "Right"),
-                (3, false, "Back-Right"), (4, false, "Back"), (3, true, "Back-Left"),
-                (2, true, "Left"), (1, true, "Front-Left"),
+            // Define mapping: (Source Index, Should Flip, Layer Name)
+            // Layout is now: 0:Side, 1:Front, 2:Back
+            let final_mapping = [
+                (1, false, "Front"),     // Middle is Front
+                (0, true, "Right"),      // Mirror of Left-Side to face Right
+                (2, false, "Back"),      // Right is Back
+                (0, false, "Left"),      // Left is Side (facing Left)
             ];
 
-            for (source_idx, should_flip, name) in final_order {
-                let mut source_img = processed_angle_images[source_idx].clone();
-                if should_flip { source_img = source_img.fliph(); }
-                let pixels = apply_pixel_processing(source_img, target_width, target_height);
+            for (source_idx, should_flip, name) in final_mapping {
+                let pixels = if source_idx < processed_angle_images.len() {
+                    let mut img_variant = processed_angle_images[source_idx].clone();
+                    if should_flip { img_variant = img_variant.fliph(); }
+                    apply_pixel_processing(img_variant, target_width, target_height)
+                } else {
+                    // Trully empty if AI didn't provide this angle
+                    vec![PixelColor::default(); target_width as usize * target_height as usize]
+                };
                 
                 layers.push(Layer {
                     id: format!("ai-layer-{}-{}", name, rng.gen::<u32>()),
@@ -626,7 +625,7 @@ fn pick_image_base64() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn generate_8way_from_image(
+async fn generate_4way_from_image(
     app: tauri::AppHandle,
     base64_image: String,
     current_direction: String,
@@ -636,9 +635,9 @@ async fn generate_8way_from_image(
     engine: String,
     api_key: String,
 ) -> Result<Canvas, String> {
-    // 如果沒有 API Key，提示使用者此特定功能（圖轉 8 方向）需要 API Key
+    // 如果沒有 API Key，提示使用者此特定功能（圖轉 4 方向）需要 API Key
     if api_key.is_empty() {
-        return Err("「圖轉 8 方向」功能需要 API Key（請至設定中配置）。".to_string());
+        return Err("「圖轉 4 方向」功能需要 API Key（請至設定中配置）。".to_string());
     }
 
     let app_clone = app.clone();
@@ -647,10 +646,11 @@ async fn generate_8way_from_image(
         let _ = app_clone.emit("generation-progress", 10);
 
         let prompt = format!(
-            "The attached image shows a character facing {}. Please create a consistent professional character turnaround sprite sheet for THIS EXACT CHARACTER. \
-            CRITICAL: You MUST maintain the EXACT body proportions, height, and style of the original character. \
-            Show 5 key angles in ONE SINGLE HORIZONTAL ROW. Order from LEFT TO RIGHT: 1:Front, 2:Front-Right (45 deg), 3:Right (90 deg), 4:Back-Right (135 deg), 5:Back (180 deg). \
-            Each character MUST be isolated with space between them. DO NOT SKIP ANY VIEW. Plain white or transparent background.",
+            "A triptych of 3 separate vertical panels showing THIS character in 3 angles. \
+            Panel 1: side profile view. Panel 2: front facing view. Panel 3: back facing view. \
+            Maintain consistent style, proportions and height. \
+            Character facing: {}. \
+            Pure solid white background, NO extra characters, NO clutter.",
             current_direction
         );
 
@@ -765,7 +765,7 @@ async fn generate_8way_from_image(
         }
 
         // 3. Extract characters
-        let num_angles = extracted_chars.len().min(5);
+        let num_angles = extracted_chars.len().min(3);
         let mut max_bw = 0u32;
         let mut max_bh = 0u32;
         let mut selected_chars = Vec::new();
@@ -796,33 +796,18 @@ async fn generate_8way_from_image(
             processed_angle_images.push(image::DynamicImage::ImageRgba8(target_canvas));
         }
 
-        // SMART FALLBACK: If AI only gave 3 views (Front, Side, Back), map them sensibly
-        if processed_angle_images.len() == 3 {
-            let front = processed_angle_images[0].clone();
-            let side = processed_angle_images[1].clone();
-            let back = processed_angle_images[2].clone();
-            processed_angle_images = vec![
-                front.clone(), // 0: Front
-                side.clone(),  // 1: Front-Right (Fallback to Side)
-                side.clone(),  // 2: Right
-                side.clone(),  // 3: Back-Right (Fallback to Side)
-                back.clone(),  // 4: Back
-            ];
-        } else if processed_angle_images.len() == 4 {
-            let back = processed_angle_images[3].clone();
-            processed_angle_images.insert(3, processed_angle_images[2].clone());
-        } else if processed_angle_images.len() < 3 && !processed_angle_images.is_empty() {
-            while processed_angle_images.len() < 5 {
+        // SMART FALLBACK: If AI gave less than 3 views, duplicate the first one
+        if processed_angle_images.len() < 3 && !processed_angle_images.is_empty() {
+            while processed_angle_images.len() < 3 {
                 processed_angle_images.push(processed_angle_images[0].clone());
             }
         }
 
         let mut layers = Vec::new();
         let mut rng = rand::thread_rng();
+        // 0:Side, 1:Front, 2:Back
         let final_order = [
-            (0, false, "Front"), (1, false, "Front-Right"), (2, false, "Right"),
-            (3, false, "Back-Right"), (4, false, "Back"), (3, true, "Back-Left"),
-            (2, true, "Left"), (1, true, "Front-Left"),
+            (1, false, "Front"), (0, true, "Right"), (2, false, "Back"), (0, false, "Left"),
         ];
 
         for (source_idx, should_flip, name) in final_order {
@@ -830,7 +815,7 @@ async fn generate_8way_from_image(
             if should_flip { source_img = source_img.fliph(); }
             let pixels = apply_pixel_processing(source_img, target_width, target_height);
             layers.push(Layer {
-                id: format!("ai-8way-{}", rng.gen::<u32>()),
+                id: format!("ai-4way-{}", rng.gen::<u32>()),
                 name: name.to_string(),
                 visible: name == "Front",
                 locked: false,
@@ -906,7 +891,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            open_file, save_file, export_image, import_image, generate_pixel_art, download_ai_models, is_macos, pick_image_base64, generate_8way_from_image
+            open_file, save_file, export_image, import_image, generate_pixel_art, download_ai_models, is_macos, pick_image_base64, generate_4way_from_image
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

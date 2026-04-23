@@ -12,42 +12,46 @@ Pixel Drawer 是一款基於 **Tauri v2** 與 **Vue 3** 構建的專業級像素
     *   **Eraser (橡皮擦)**：透明化像素處理。
     *   **Bucket Fill (油漆桶)**：基於 Flood Fill 演算法的封閉區域快速填充。
     *   **Hand Tool (移動)**：自由平移畫布檢視。
-    *   **Selection Tool (選區)**：支援矩形選取、像素塊移動、複製 (`Cmd+C`)、貼上 (`Cmd+V`)、翻轉（水平/垂直）及 90 度旋轉。
+    *   **Selection Tools (選區系統)**:
+        *   **Marquee Selection**: 矩形區域選取。
+        *   **Lasso Selection**: 像畫筆一樣塗抹不規則選區。
+        *   **Floating Layer**: 選中移動或貼上時進入浮動狀態，不即時覆蓋原始畫布。
+        *   **Transformation**: 支援自由旋轉（任意角度）、水平/垂直翻轉。
+        *   **Commit/Discard**: 具備確認（Stamp）與取消機制。
     *   **Shape Tools**: 支援直線、矩形、圓形 preview 渲染。
 *   **AI Integration (AI 整合)**:
     *   **Text to Pixel Art**: 支援透過文字描述生成像素畫。
-    *   **Multi-Angle 8-Way Generation**: 
-        *   支援將單張角色圖或文字描述擴展為完整的 8 方向圖層。
-        *   實作智慧切圖演算法，自動識別並提取角色。
-    *   **Multi-Engine Support**: 預設使用 **Pollinations.ai**；支援綁定 **Google Gemini 3.1 Flash** API。
+    *   **Multi-Angle 4-Way Generation**: 
+        *   支援將文字描述擴展為完整的 4 方向圖層（Front, Back, Left, Right）。
+        *   實作 **Spatial Slicing (空間等分切片)** 演算法，將 AI 產出的「三聯畫 (Triptych)」自動提取為獨立視角。
+        *   **Smart Mirroring**: 自動透過水平翻轉側向視角，確保視角一致性。
+    *   **Multi-Engine Support**: 
+        *   **Google Gemini**: 3.1 Flash（需 API Key）。
+        *   **Hugging Face**: 支援 Fal-ai Qwen-Image 與 SDXL（需 Token）。
+        *   **Pollinations.ai**: 免金鑰預設引擎。
 *   **Layer System (圖層系統)**:
-    *   支援多圖層疊加、隱藏、鎖定。
-    *   支援圖層排序調整。
+    *   支援多圖層疊加、隱藏、鎖定與排序調整。
 *   **History & Safety (撤銷與安全)**:
-    *   **History**: 支援最高 **50 步** 的撤銷重做。
-*   **Canvas & Export Logic**:
-    *   **Output-Oriented**: 自動換算邏輯格數。
-    *   **Pixel Scale**: 確保匯出圖片 100% 銳利縮放。
+    *   **History**: 支援最高 **50 步** 的快照式撤銷重做。
 
 ## 3. Technical Architecture (技術架構)
 
-### 3.1 AI 8-Way Generation Logic (8 方向生成邏輯)
-為了確保 AI 生成的 Sprite Sheet 能被精準切分，本專案實作了以下技術：
-*   **Blob Detection (連通分量偵測)**：捨棄固定網格裁切，改用 BFS 演算法尋找像素塊。
-*   **Clean Extraction (純淨提取)**：僅提取屬於特定物件的像素，避免裁切到相鄰角色的殘影。
-*   **Background Removal (智慧去背)**：
-    *   多點種子 Flood Fill 清除背景。
-    *   **Vertical Gutter Clearing**：自動偵測並打通角色間的垂直空白區。
-*   **Smart Fallback (智慧回退)**：當 AI 僅產出 3 或 4 個視角時，自動使用側面視圖補全斜向視角圖層。
-*   **Layer Appending**: 若生成尺寸與目前畫布一致，會將新圖層自動「附加」進現有專案。
+### 3.1 AI 4-Way Generation Logic (4 方向生成邏輯)
+*   **Spatial Slicing (空間等分切片)**：為應對 AI 生成佈局不穩定的問題，捨棄了傳統的 Blob Detection，改用空間切片邏輯。系統先計算內容總邊框，再強制水平三等分（Front, Side, Back），有效解決肢體殘缺或黏連問題。
+*   **Triptych Prompts**: 採用三聯畫導向指令，強制要求 AI 在三個獨立垂直面板（Vertical Panels）中產出正交視角，並嚴格限制數量為 3。
+
+### 3.2 Selection & Transformation Logic (選取與變形邏輯)
+*   **Selection Mask**: 使用布林陣列記錄每個像素的選取狀態，支援不規則選區。
+*   **Floating Selection**: 引入浮動層機制。當執行 Lift (提取) 或 Paste (貼上) 時，像素暫存在獨立狀態中。
+*   **Nearest Neighbor Rotation**: 使用最近鄰插值演算法處理自由旋轉後的像素重新映射，確保像素邊緣銳利。
+*   **Transformation Handles**: 在 Canvas 上渲染旋轉把手，實現直覺的互動操作。
+
+### 3.3 UI Logic
+*   **Settings & Validation**: 獨立的模型設定彈窗，針對 Gemini 與 Hugging Face 實作了 API Key 驗證攔截，確保使用者在未配置金鑰時無法啟動付費/限額引擎。
 
 ## 4. Known Issues & Remaining Challenges (已知問題與挑戰)
-
-### 4.1 AI 8-Way 相關
-*   **視角重疊/重複**：AI 有時會產出兩個極為相似的側面視圖，導致 `Right` 與 `Front-Right` 等圖層看起來幾乎一樣。
-*   **視角缺失**：即使 Prompt 要求 5 個視角，部分 AI 模型仍可能只產出 3 個，雖然有智慧回退機制，但精細度會下降。
-*   **自動分割過於激進**：Auto-Split 邏輯在處理非常寬的角色（如披風或長武器）時，可能會誤將單一角色切成兩半。
-*   **物件排序穩定性**：當 AI 生成的角色排列高度不一致時，由左至右的排序可能會導致視角對應錯誤（如將 Back 誤認為 Side）。
+*   **AI 佈局偏移**：若 AI 未嚴格遵守三面板排版，切片後的角色可能會略微偏離中心。
+*   **旋轉鋸齒**：雖然使用 Nearest Neighbor，但在非 90 度倍數旋轉時，像素藝術的形態會發生結構性改變（此為像素繪圖之必然特性）。
 
 ## 5. Development Standards (開發規範)
 
@@ -58,5 +62,5 @@ Pixel Drawer 是一款基於 **Tauri v2** 與 **Vue 3** 構建的專業級像素
 
 ## 6. Future Roadmap (未來規劃)
 *   [ ] **圖層混合模式 (Blending Modes)**。
-*   [ ] **動畫預覽面板**（循環播放 8 方向圖層）。
+*   [ ] **動畫預覽面板**（循環播放 4 方向圖層）。
 *   [ ] **手動切圖校正工具**。

@@ -19,6 +19,9 @@ const props = defineProps<{
   onFlipSelection: (dir: 'horizontal' | 'vertical') => void;
   onRotateSelection: () => void;
   onClearLayer: () => void;
+  onStampFloatingSelection: () => void;
+  onCancelFloatingSelection: () => void;
+  floatingSelection: any | null;
   disabled?: boolean;
 }>();
 
@@ -85,18 +88,33 @@ const emit = defineEmits<{
           <i class="far fa-circle"></i>
         </button>
         <button 
-          title="Selection (M)"
-          :class="{ active: currentTool === 'selection' }" 
-          @click="!disabled && emit('update:currentTool', 'selection')"
+          title="Rect Select (M)"
+          :class="{ active: currentTool === 'selection-marquee' || currentTool === 'selection' }" 
+          @click="!disabled && emit('update:currentTool', 'selection-marquee')"
         >
           <i class="fas fa-vector-square"></i>
+        </button>
+        <button 
+          title="Lasso Select (L)"
+          :class="{ active: currentTool === 'selection-lasso' }" 
+          @click="!disabled && emit('update:currentTool', 'selection-lasso')"
+        >
+          <i class="fas fa-magic"></i>
         </button>
       </div>
     </div>
 
-    <div v-if="selectionRect" class="section selection-actions">
+    <div v-if="selectionRect || floatingSelection" class="section selection-actions">
       <label class="section-label">Selection</label>
-      <div class="action-grid">
+      <div v-if="floatingSelection" class="floating-confirm-row">
+        <button @click="onStampFloatingSelection" class="confirm-btn" title="Confirm (Enter)">
+          <i class="fas fa-check"></i>
+        </button>
+        <button @click="onCancelFloatingSelection" class="cancel-btn" title="Cancel (Esc)">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <div v-else class="action-grid">
         <button @click="onFlipSelection('horizontal')" title="Flip Horizontal (H)">
           <i class="fas fa-arrows-left-right"></i>
         </button>
@@ -106,7 +124,10 @@ const emit = defineEmits<{
         <button @click="onRotateSelection" title="Rotate 90° (R)">
           <i class="fas fa-rotate-right"></i>
         </button>
-        <button @click="emit('update:selectionRect', null)" title="Clear Selection (Esc)">
+        <button @click="onClearLayer" title="Clear Pixels (Del)">
+          <i class="fas fa-eraser"></i>
+        </button>
+        <button @click="emit('update:selectionRect', null)" title="Deselect (Esc)">
           <i class="fas fa-times"></i>
         </button>
       </div>

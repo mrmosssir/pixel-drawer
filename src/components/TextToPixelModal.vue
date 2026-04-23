@@ -89,7 +89,7 @@ const handleGenerate = () => {
             <span class="slider"></span>
           </label>
           <div class="toggle-label">
-            <strong>8-Angle Character</strong>
+            <strong>4-Angle Character</strong>
             <p>Generate front, back, side views in separate layers</p>
           </div>
         </div>

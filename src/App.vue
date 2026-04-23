@@ -44,17 +44,22 @@ const {
   moveLayerUp,
   moveLayerDown,
   selectionRect,
+  selectionMask,
+  floatingSelection,
+  isMovingSelection,
   copySelection,
   pasteSelection,
   deleteSelectedPixels,
-  flipSelection,
-  rotateSelection,
+  liftSelection,
+  stampFloatingSelection,
+  cancelFloatingSelection,
+  clearSelection,
   clearActiveLayer,
   isGenerating,
   generationProgress,
   generatePixelArt,
   pickImageBase64,
-  generate8WayFromImage
+  generate4WayFromImage
 } = useEditor();
 
 const showResizeModal = ref(false);
@@ -92,12 +97,12 @@ const handleImport = async (width: number, height: number, pixelScale: number) =
   if (success) showImportModal.value = false;
 };
 
-const handleGenerate8Way = async (base64: string, direction: string, width: number, height: number, pixelScale: number) => {
+const handleGenerate4Way = async (base64: string, direction: string, width: number, height: number, pixelScale: number) => {
   try {
-    const success = await generate8WayFromImage(base64, direction, width, height, pixelScale);
+    const success = await generate4WayFromImage(base64, direction, width, height, pixelScale);
     if (success) showImportModal.value = false;
   } catch (err: any) {
-    await message(`AI 8-Way 生成失敗: ${err}`, { title: "Error", kind: "error" });
+    await message(`AI 4-Way 生成失敗: ${err}`, { title: "Error", kind: "error" });
   }
 };
 
@@ -173,12 +178,29 @@ onUnmounted(() => {
         :zoom="zoom" :width="canvasData?.width ?? 0" :height="canvasData?.height ?? 0" :layers="canvasData?.layers ?? []"
         :onAddLayer="addLayer" :onRemoveLayer="removeLayer" :onToggleVisibility="toggleLayerVisibility" :onToggleLock="toggleLayerLock"
         :onMoveUp="moveLayerUp" :onMoveDown="moveLayerDown" :onFlipSelection="flipSelection" :onRotateSelection="rotateSelection"
-        :onClearLayer="clearActiveLayer" :disabled="!canvasData"
+        :onClearLayer="clearActiveLayer" :onStampFloatingSelection="stampFloatingSelection" :onCancelFloatingSelection="cancelFloatingSelection"
+        :floatingSelection="floatingSelection" :disabled="!canvasData"
       />
       <CanvasArea 
-        v-if="canvasData" v-model:canvasData="canvasData" v-model:pan="pan" v-model:zoom="zoom" v-model:selectionRect="selectionRect"
-        :activeLayerId="activeLayerId" :currentTool="currentTool" :currentColor="currentColor" :onSaveHistory="saveHistory"
-        :onFloodFill="floodFill" :onCopy="copySelection" :onPaste="pasteSelection" :onDelete="deleteSelectedPixels"
+        v-if="canvasData" 
+        v-model:canvasData="canvasData" 
+        v-model:pan="pan" 
+        v-model:zoom="zoom" 
+        v-model:selectionRect="selectionRect"
+        v-model:selectionMask="selectionMask"
+        v-model:floatingSelection="floatingSelection"
+        v-model:isMovingSelection="isMovingSelection"
+        :activeLayerId="activeLayerId" 
+        :currentTool="currentTool" 
+        :currentColor="currentColor" 
+        :onSaveHistory="saveHistory"
+        :onFloodFill="floodFill" 
+        :onCopy="copySelection" 
+        :onPaste="pasteSelection" 
+        :onDelete="deleteSelectedPixels"
+        :onLiftSelection="liftSelection"
+        :onStampFloatingSelection="stampFloatingSelection"
+        :onClearSelection="clearSelection"
       />
       <div v-else class="empty-canvas-placeholder"></div>
 
@@ -204,7 +226,7 @@ onUnmounted(() => {
       :onPickImage="pickImageBase64"
       @close="showImportModal = false" 
       @import="handleImport" 
-      @generate8Way="handleGenerate8Way"
+      @generate4Way="handleGenerate4Way"
     />
     <TextToPixelModal
       v-if="showTextToPixelModal" :isGenerating="isGenerating" :progress="generationProgress"

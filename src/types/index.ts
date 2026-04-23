@@ -25,6 +25,16 @@ export interface SelectionRect {
   y: number;
   width: number;
   height: number;
+  rotation: number; // In degrees
+}
+
+export interface FloatingSelection {
+  pixels: PixelColor[];
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  rotation: number;
 }
 
 export interface ClipboardData {
@@ -33,4 +43,4 @@ export interface ClipboardData {
   pixels: PixelColor[];
 }
 
-export type Tool = 'brush' | 'eraser' | 'hand' | 'bucket' | 'selection' | 'line' | 'rectangle' | 'ellipse';
+export type Tool = 'brush' | 'eraser' | 'hand' | 'bucket' | 'selection-marquee' | 'selection-lasso' | 'line' | 'rectangle' | 'ellipse' | 'selection';

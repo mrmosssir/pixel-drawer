@@ -10,7 +10,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'import', width: number, height: number, pixelScale: number): void;
-  (e: 'generate8Way', base64: string, direction: string, width: number, height: number, pixelScale: number): void;
+  (e: 'generate4Way', base64: string, direction: string, width: number, height: number, pixelScale: number): void;
   (e: 'close'): void;
 }>();
 
@@ -31,7 +31,7 @@ const handlePickImage = async () => {
 
 const handleAction = () => {
   if (multiAngle.value && base64Image.value) {
-    emit('generate8Way', base64Image.value, currentDirection.value, logicalWidth.value, logicalHeight.value, pixelSize.value);
+    emit('generate4Way', base64Image.value, currentDirection.value, logicalWidth.value, logicalHeight.value, pixelSize.value);
   } else {
     emit('import', logicalWidth.value, logicalHeight.value, pixelSize.value);
   }
@@ -39,13 +39,9 @@ const handleAction = () => {
 
 const directions = [
   { id: 'Front', label: 'Front' },
-  { id: 'Front-Right', label: 'Front-Right' },
-  { id: 'Right', label: 'Right' },
-  { id: 'Back-Right', label: 'Back-Right' },
   { id: 'Back', label: 'Back' },
-  { id: 'Back-Left', label: 'Back-Left' },
   { id: 'Left', label: 'Left' },
-  { id: 'Front-Left', label: 'Front-Left' },
+  { id: 'Right', label: 'Right' },
 ];
 </script>
 
@@ -86,7 +82,7 @@ const directions = [
           <span class="slider"></span>
         </label>
         <div class="toggle-label">
-          <strong>Generate 8-Angle Character</strong>
+          <strong>Generate 4-Angle Character</strong>
           <p>Use AI to create other views from this image</p>
         </div>
       </div>
@@ -135,7 +131,7 @@ const directions = [
           @click="handleAction" 
           :disabled="isGenerating || (multiAngle && !base64Image)"
         >
-          {{ isGenerating ? 'Processing...' : (multiAngle ? 'Generate 8-Way' : 'Import Now') }}
+          {{ isGenerating ? 'Processing...' : (multiAngle ? 'Generate 4-Way' : 'Import Now') }}
         </button>
       </div>
     </div>

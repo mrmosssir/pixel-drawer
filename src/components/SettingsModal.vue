@@ -7,15 +7,26 @@ const emit = defineEmits<{
 
 const geminiApiKey = ref('');
 const hfApiKey = ref('');
-const defaultEngine = ref<'gemini' | 'huggingface'>('gemini');
+const defaultEngine = ref<'gemini' | 'huggingface' | 'pollinations'>('pollinations');
+const errorMsg = ref('');
 
 onMounted(() => {
   geminiApiKey.value = localStorage.getItem('pixel-drawer-gemini-api-key') || '';
   hfApiKey.value = localStorage.getItem('pixel-drawer-hf-api-key') || '';
-  defaultEngine.value = (localStorage.getItem('pixel-drawer-default-engine') as any) || 'gemini';
+  defaultEngine.value = (localStorage.getItem('pixel-drawer-default-engine') as any) || 'pollinations';
 });
 
 const handleSave = () => {
+  errorMsg.value = '';
+  if (defaultEngine.value === 'gemini' && !geminiApiKey.value.trim()) {
+    errorMsg.value = 'Google Gemini requires an API Key.';
+    return;
+  }
+  if (defaultEngine.value === 'huggingface' && !hfApiKey.value.trim()) {
+    errorMsg.value = 'Hugging Face requires a Token.';
+    return;
+  }
+
   localStorage.setItem('pixel-drawer-gemini-api-key', geminiApiKey.value);
   localStorage.setItem('pixel-drawer-hf-api-key', hfApiKey.value);
   localStorage.setItem('pixel-drawer-default-engine', defaultEngine.value);
@@ -40,20 +51,27 @@ const handleSave = () => {
               @click="defaultEngine = 'gemini'"
             >
               <strong>Google Gemini</strong>
-              <span>3.1 Flash</span>
+              <span>Requires API Key</span>
             </button>
             <button 
               :class="{ active: defaultEngine === 'huggingface' }" 
               @click="defaultEngine = 'huggingface'"
             >
               <strong>Hugging Face</strong>
-              <span>Flux.1 / SDXL</span>
+              <span>Requires Token</span>
+            </button>
+            <button 
+              :class="{ active: defaultEngine === 'pollinations' }" 
+              @click="defaultEngine = 'pollinations'"
+            >
+              <strong>Pollinations</strong>
+              <span>Free / No Key</span>
             </button>
           </div>
         </div>
 
         <div v-if="defaultEngine === 'gemini'" class="input-group fade-in">
-          <label>Gemini API Key</label>
+          <label>Gemini API Key <span class="required">*</span></label>
           <input 
             type="password" 
             v-model="geminiApiKey" 
@@ -65,7 +83,7 @@ const handleSave = () => {
         </div>
 
         <div v-if="defaultEngine === 'huggingface'" class="input-group fade-in">
-          <label>Hugging Face Token</label>
+          <label>Hugging Face Token <span class="required">*</span></label>
           <input 
             type="password" 
             v-model="hfApiKey" 
@@ -75,6 +93,12 @@ const handleSave = () => {
             Get a token from <a href="https://huggingface.co/settings/tokens" target="_blank">HF Settings</a>.
           </p>
         </div>
+
+        <div v-if="defaultEngine === 'pollinations'" class="input-group fade-in info-box">
+          <p>Pollinations.ai is used as a fallback engine. It does not require any API Key or configuration.</p>
+        </div>
+
+        <div v-if="errorMsg" class="error-msg fade-in">{{ errorMsg }}</div>
       </div>
 
       <footer class="modal-footer">
@@ -121,8 +145,13 @@ label { display: block; margin-bottom: 10px; font-size: 11px; color: #666; text-
 .engine-selector button.active { border-color: #007aff; background: #252525; }
 
 .engine-selector strong { display: block; color: #eee; font-size: 12px; margin-bottom: 2px; }
-.engine-selector span { font-size: 10px; color: #555; }
+.engine-selector span { font-size: 9px; color: #555; }
 .engine-selector button.active strong { color: #007aff; }
+
+.required { color: #ff3b30; }
+.error-msg { color: #ff3b30; font-size: 12px; margin-top: -12px; margin-bottom: 12px; font-weight: bold; }
+.info-box { background: #1a1a1a; padding: 12px; border-radius: 8px; border-left: 3px solid #007aff; }
+.info-box p { margin: 0; font-size: 12px; color: #888; line-height: 1.5; }
 
 input { 
   background: #1a1a1a; border: 1px solid #333; color: white; padding: 12px; 
