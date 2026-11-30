@@ -6,67 +6,110 @@ const emit = defineEmits<{
   (e: 'close'): void;
 }>();
 
-const outputWidth = ref(320);
-const outputHeight = ref(320);
-const pixelSize = ref(10);
+const width = ref(32);
+const height = ref(32);
+const pixelScale = ref(10);
 
-const logicalWidth = computed(() => Math.floor(outputWidth.value / pixelSize.value));
-const logicalHeight = computed(() => Math.floor(outputHeight.value / pixelSize.value));
+const presets = [
+  { label: '16×16', w: 16, h: 16 },
+  { label: '32×32', w: 32, h: 32 },
+  { label: '64×64', w: 64, h: 64 },
+  { label: '128×128', w: 128, h: 128 },
+];
+
+const exportResolution = computed(
+  () => `${width.value * pixelScale.value} × ${height.value * pixelScale.value} px`,
+);
 
 const handleCreate = () => {
-  if (logicalWidth.value > 0 && logicalHeight.value > 0 && pixelSize.value > 0) {
-    emit('create', logicalWidth.value, logicalHeight.value, pixelSize.value);
+  if (width.value > 0 && height.value > 0 && pixelScale.value > 0) {
+    emit('create', Math.min(512, width.value), Math.min(512, height.value), pixelScale.value);
   }
 };
 </script>
 
 <template>
-  <div class="modal-overlay" @click.self="emit('close')">
-    <div class="modal-content">
-      <h3>New Project</h3>
-      <div class="input-grid">
-        <div class="input-group">
-          <label>Output Width (px)</label>
-          <input type="number" v-model.number="outputWidth" min="1" />
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
+    @click.self="emit('close')"
+  >
+    <div class="w-88 rounded-xl border border-zinc-700/80 bg-surface-850 p-5 shadow-2xl">
+      <h3 class="mb-4 text-sm font-semibold tracking-wide text-blue-400 uppercase">New Canvas</h3>
+
+      <div class="mb-4 flex gap-1.5">
+        <button
+          v-for="p in presets"
+          :key="p.label"
+          type="button"
+          class="flex-1 rounded border py-1 text-xs transition-colors"
+          :class="
+            width === p.w && height === p.h
+              ? 'border-blue-500 bg-blue-600/20 text-blue-300'
+              : 'border-zinc-700 bg-surface-900 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
+          "
+          @click="
+            width = p.w;
+            height = p.h;
+          "
+        >
+          {{ p.label }}
+        </button>
+      </div>
+
+      <div class="mb-4 grid grid-cols-2 gap-3">
+        <div>
+          <label class="mb-1 block text-[11px] font-medium text-zinc-400">Width (cells)</label>
+          <input
+            v-model.number="width"
+            type="number"
+            min="1"
+            max="512"
+            class="w-full rounded-lg border border-zinc-700 bg-surface-950 px-2.5 py-1.5 text-sm text-white outline-none focus:border-blue-500"
+          />
         </div>
-        <div class="input-group">
-          <label>Output Height (px)</label>
-          <input type="number" v-model.number="outputHeight" min="1" />
+        <div>
+          <label class="mb-1 block text-[11px] font-medium text-zinc-400">Height (cells)</label>
+          <input
+            v-model.number="height"
+            type="number"
+            min="1"
+            max="512"
+            class="w-full rounded-lg border border-zinc-700 bg-surface-950 px-2.5 py-1.5 text-sm text-white outline-none focus:border-blue-500"
+          />
         </div>
-        <div class="input-group full">
-          <label>Pixel Size (px per cell)</label>
-          <input type="number" v-model.number="pixelSize" min="1" max="100" />
+        <div class="col-span-2">
+          <label class="mb-1 block text-[11px] font-medium text-zinc-400">Default Export Scale</label>
+          <input
+            v-model.number="pixelScale"
+            type="number"
+            min="1"
+            max="64"
+            class="w-full rounded-lg border border-zinc-700 bg-surface-950 px-2.5 py-1.5 text-sm text-white outline-none focus:border-blue-500"
+          />
         </div>
       </div>
 
-      <div class="info-group">
-        <div class="info-row">
-          <label>Resulting Grid:</label>
-          <span>{{ logicalWidth }} x {{ logicalHeight }} cells</span>
-        </div>
+      <div class="mb-5 flex items-center justify-between rounded-lg border border-dashed border-zinc-700 bg-surface-900 px-3 py-2 text-xs">
+        <span class="text-zinc-400">Default Export Size</span>
+        <span class="font-mono font-semibold text-blue-400">{{ exportResolution }}</span>
       </div>
 
-      <div class="modal-actions">
-        <button class="cancel" @click="emit('close')">Cancel</button>
-        <button class="confirm" @click="handleCreate">Create</button>
+      <div class="flex justify-end gap-2">
+        <button
+          type="button"
+          class="rounded-lg bg-zinc-700 px-4 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-600"
+          @click="emit('close')"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+          @click="handleCreate"
+        >
+          Create
+        </button>
       </div>
     </div>
   </div>
 </template>
-
-<style scoped>
-.modal-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0, 0, 0, 0.7); display: flex; justify-content: center; align-items: center; z-index: 2000; }
-.modal-content { background: #2a2a2a; padding: 24px; border-radius: 12px; width: 320px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); border: 1px solid #444; }
-h3 { margin-top: 0; color: #007aff; font-size: 16px; margin-bottom: 20px; }
-.input-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
-.input-group.full { grid-column: span 2; }
-label { display: block; margin-bottom: 8px; font-size: 12px; color: #888; }
-input { background: #1a1a1a; border: 1px solid #444; color: white; padding: 8px; border-radius: 4px; width: 100%; outline: none; }
-.info-group { background: #1a1a1a; padding: 12px; border-radius: 6px; margin-bottom: 24px; border: 1px dashed #444; }
-.info-row { display: flex; justify-content: space-between; font-size: 13px; color: #aaa; }
-.info-row span { color: #007aff; font-weight: bold; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 12px; }
-button { padding: 8px 16px; border-radius: 6px; border: none; cursor: pointer; font-size: 13px; }
-.cancel { background: #444; color: white; }
-.confirm { background: #007aff; color: white; }
-</style>

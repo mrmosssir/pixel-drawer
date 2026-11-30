@@ -1,217 +1,160 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
-import { invoke } from '@tauri-apps/api/core';
+import { ref, onMounted } from 'vue';
+import type { StylePreset } from '../types';
 
-const props = defineProps<{
+defineProps<{
   isGenerating: boolean;
   progress: number;
-  rawPreview?: string | null;
+  statusText: string;
 }>();
 
 const emit = defineEmits<{
-  (e: 'generate', prompt: string, width: number, height: number, pixelScale: number, multiAngle: boolean): void;
+  (e: 'generate', prompt: string, stylePreset: StylePreset, multiAngle: boolean): void;
+  (e: 'openSettings'): void;
   (e: 'close'): void;
 }>();
 
 const prompt = ref('');
-const outputWidth = ref(512);
-const outputHeight = ref(512);
-const pixelSize = ref(16);
+const stylePreset = ref<StylePreset>('rpg-16bit');
 const multiAngle = ref(false);
 
+const styleOptions: { id: StylePreset; label: string; desc: string }[] = [
+  { id: 'rpg-16bit', label: '16-Bit RPG', desc: 'Top-down retro RPG sprite' },
+  { id: 'platformer', label: 'Platformer', desc: 'Side-scroller character' },
+  { id: 'chibi', label: 'Chibi / Cute', desc: 'Big-head cute game sprite' },
+  { id: 'item-icon', label: 'Item / Icon', desc: 'Weapon, potion, prop' },
+  { id: 'raw', label: 'Custom', desc: 'Minimal style guidance' },
+];
+
 onMounted(() => {
-  const saved = localStorage.getItem('pixel-drawer-ai-settings');
+  const saved = localStorage.getItem('pixel-drawer-ai-prompt-settings');
   if (saved) {
     try {
       const data = JSON.parse(saved);
       prompt.value = data.prompt || '';
-      outputWidth.value = data.outputWidth || 512;
-      outputHeight.value = data.outputHeight || 512;
-      pixelSize.value = data.pixelSize || 16;
-      multiAngle.value = data.multiAngle || false;
-    } catch (e) {
-      console.error('Failed to load saved AI settings', e);
+      stylePreset.value = data.stylePreset || 'rpg-16bit';
+      multiAngle.value = !!data.multiAngle;
+    } catch {
+      // ignore
     }
   }
 });
 
-const logicalWidth = computed(() => Math.floor(outputWidth.value / pixelSize.value));
-const logicalHeight = computed(() => Math.floor(outputHeight.value / pixelSize.value));
-
 const handleGenerate = () => {
-  if (prompt.value.trim() && logicalWidth.value > 0 && logicalHeight.value > 0 && pixelSize.value > 0) {
-    // Save to memory before generating
-    localStorage.setItem('pixel-drawer-ai-settings', JSON.stringify({
+  if (!prompt.value.trim()) return;
+  localStorage.setItem(
+    'pixel-drawer-ai-prompt-settings',
+    JSON.stringify({
       prompt: prompt.value,
-      outputWidth: outputWidth.value,
-      outputHeight: outputHeight.value,
-      pixelSize: pixelSize.value,
-      multiAngle: multiAngle.value
-    }));
-    
-    emit('generate', prompt.value, logicalWidth.value, logicalHeight.value, pixelSize.value, multiAngle.value);
-  }
+      stylePreset: stylePreset.value,
+      multiAngle: multiAngle.value,
+    }),
+  );
+  emit('generate', prompt.value, stylePreset.value, multiAngle.value);
 };
 </script>
 
 <template>
-  <div class="modal-overlay" @click.self="!isGenerating && emit('close')">
-    <div class="modal-content text-to-pixel">
-      <h3>AI Text to Pixel Art</h3>
-      
-      <div class="input-group full">
-        <label>Prompt (Describe your image)</label>
-        <textarea 
-          v-model="prompt" 
-          placeholder="e.g., A cute robot in a cyber-punk city, retro game style"
-          :disabled="isGenerating"
-        ></textarea>
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
+    @click.self="!isGenerating && emit('close')"
+  >
+    <div class="w-[460px] rounded-xl border border-zinc-700/80 bg-surface-850 p-5 shadow-2xl">
+      <div class="mb-4 flex items-center justify-between">
+        <h3 class="text-sm font-semibold tracking-wide text-blue-400 uppercase">
+          AI Sprite Generator (Qwen)
+        </h3>
+        <button
+          type="button"
+          class="rounded bg-blue-500/15 px-2 py-0.5 font-mono text-[10px] text-blue-300 transition-colors hover:bg-blue-500/25"
+          title="Configure Hugging Face Token & Models"
+          @click="emit('openSettings')"
+        >
+          HF Router
+        </button>
       </div>
 
-        <div class="input-grid">
-          <div class="input-group">
-            <label>Target Width (px)</label>
-            <input type="number" v-model.number="outputWidth" min="64" max="1024" :disabled="isGenerating" />
-          </div>
-          <div class="input-group">
-            <label>Target Height (px)</label>
-            <input type="number" v-model.number="outputHeight" min="64" max="1024" :disabled="isGenerating" />
-          </div>
-          <div class="input-group full">
-            <label>Pixel Size (px per cell)</label>
-            <input type="number" v-model.number="pixelSize" min="1" max="64" :disabled="isGenerating" />
-          </div>
-        </div>
+      <div class="mb-4">
+        <label class="mb-1.5 block text-[11px] font-medium text-zinc-400">
+          Describe your character or item
+        </label>
+        <textarea
+          v-model="prompt"
+          rows="3"
+          placeholder="e.g., A little knight wearing blue armor and holding a glowing silver sword"
+          :disabled="isGenerating"
+          class="w-full resize-none rounded-lg border border-zinc-700 bg-surface-950 p-2.5 text-sm text-white outline-none focus:border-blue-500"
+        />
+      </div>
 
-        <div class="toggle-group" :class="{ disabled: isGenerating }">
-          <label class="toggle-switch">
-            <input type="checkbox" v-model="multiAngle" :disabled="isGenerating">
-            <span class="slider"></span>
-          </label>
-          <div class="toggle-label">
-            <strong>4-Angle Character</strong>
-            <p>Generate front, back, side views in separate layers</p>
-          </div>
+      <div class="mb-4">
+        <label class="mb-1.5 block text-[11px] font-medium text-zinc-400">Style Preset</label>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button
+            v-for="opt in styleOptions"
+            :key="opt.id"
+            type="button"
+            :disabled="isGenerating"
+            class="rounded-lg border p-2 text-left transition-colors"
+            :class="
+              stylePreset === opt.id
+                ? 'border-blue-500 bg-blue-600/15 text-blue-300'
+                : 'border-zinc-800 bg-surface-900 text-zinc-300 hover:border-zinc-600'
+            "
+            @click="stylePreset = opt.id"
+          >
+            <div class="text-xs font-semibold">{{ opt.label }}</div>
+            <div class="mt-0.5 text-[10px] text-zinc-500">{{ opt.desc }}</div>
+          </button>
         </div>
+      </div>
 
-        <div class="info-group">
-          <div class="info-row">
-            <label>Resulting Grid:</label>
-            <span>{{ logicalWidth }} x {{ logicalHeight }} cells</span>
+      <label
+        class="mb-4 flex cursor-pointer items-start gap-3 rounded-lg border border-zinc-800 bg-surface-900 p-3"
+        :class="{ 'pointer-events-none opacity-50': isGenerating }"
+      >
+        <input v-model="multiAngle" type="checkbox" :disabled="isGenerating" class="mt-0.5 accent-blue-500" />
+        <div>
+          <div class="text-xs font-semibold text-zinc-100">
+            4-Way Character Turnaround (Front / Left / Right / Back)
           </div>
+          <p class="mt-0.5 text-[11px] text-zinc-400">
+            Generates Front with Qwen-Image, then Side &amp; Back with Qwen-Image-Edit for consistent proportions.
+          </p>
         </div>
+      </label>
 
-        <div v-if="rawPreview" class="raw-preview-container">
-          <label>Raw AI Output (Debug)</label>
-          <div class="raw-preview-box">
-            <img :src="'data:image/png;base64,' + rawPreview" alt="Raw AI Output" />
-          </div>
+      <div class="mb-4 rounded-lg border border-dashed border-zinc-700 bg-surface-900 px-3 py-2 text-[11px] text-zinc-400">
+        Next step: You will adjust <strong class="text-zinc-200">grid resolution, background removal, palette &amp; outline</strong> in Post-Process Studio before applying to canvas.
+      </div>
+
+      <div v-if="isGenerating" class="mb-4">
+        <div class="mb-1.5 h-2 overflow-hidden rounded-full bg-surface-950">
+          <div class="h-full bg-blue-500 transition-all duration-300" :style="{ width: progress + '%' }" />
         </div>
+        <p class="text-center text-[11px] text-zinc-300">
+          {{ statusText || 'Generating...' }} ({{ progress }}%)
+        </p>
+      </div>
 
-        <div v-if="isGenerating" class="progress-section">
-          <div class="progress-bar-bg">
-            <div class="progress-bar-fill" :style="{ width: progress + '%' }"></div>
-          </div>
-          <div class="progress-text">AI is thinking... {{ progress }}%</div>
-        </div>
-
-      <div class="modal-actions">
-        <button class="cancel" @click="emit('close')" :disabled="isGenerating">Cancel</button>
-        <button 
-          class="confirm generate-btn" 
-          @click="handleGenerate" 
-          :disabled="isGenerating || !prompt.trim()"
+      <div class="flex justify-end gap-2">
+        <button
+          type="button"
+          class="rounded-lg bg-zinc-700 px-4 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-600 disabled:opacity-50"
+          :disabled="isGenerating"
+          @click="emit('close')"
         >
-          {{ isGenerating ? 'Generating...' : 'Generate' }}
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:from-blue-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+          :disabled="isGenerating || !prompt.trim()"
+          @click="handleGenerate"
+        >
+          {{ isGenerating ? 'Generating...' : 'Generate Sprite' }}
         </button>
       </div>
     </div>
   </div>
 </template>
-
-<style scoped>
-.modal-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0, 0, 0, 0.7); display: flex; justify-content: center; align-items: center; z-index: 2000; }
-.modal-content { background: #2a2a2a; padding: 24px; border-radius: 12px; width: 400px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); border: 1px solid #444; color: #eee; }
-h3 { margin-top: 0; color: #007aff; font-size: 16px; margin-bottom: 20px; text-transform: uppercase; letter-spacing: 0.05em; }
-
-.input-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
-.input-group { margin-bottom: 16px; }
-.input-group.full { grid-column: span 2; }
-label { display: block; margin-bottom: 8px; font-size: 11px; color: #888; text-transform: uppercase; font-weight: bold; }
-
-input, textarea { 
-  background: #1a1a1a; border: 1px solid #444; color: white; padding: 10px; border-radius: 6px; width: 100%; outline: none; transition: border-color 0.2s;
-}
-input:focus, textarea:focus { border-color: #007aff; }
-textarea { height: 80px; resize: none; font-size: 13px; line-height: 1.5; }
-
-.info-group { background: #1a1a1a; padding: 12px; border-radius: 6px; margin-bottom: 20px; border: 1px dashed #444; }
-.info-row { display: flex; justify-content: space-between; font-size: 13px; color: #aaa; }
-.info-row span { color: #007aff; font-weight: bold; }
-
-/* Toggle Switch Styles */
-.toggle-group {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  background: #1a1a1a;
-  padding: 12px;
-  border-radius: 8px;
-  margin-bottom: 16px;
-  border: 1px solid #333;
-}
-.toggle-group.disabled { opacity: 0.5; }
-.toggle-label strong { display: block; font-size: 13px; color: #eee; margin-bottom: 2px; }
-.toggle-label p { font-size: 11px; color: #888; margin: 0; }
-
-.toggle-switch {
-  position: relative;
-  display: inline-block;
-  width: 40px;
-  height: 20px;
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-.toggle-switch input { opacity: 0; width: 0; height: 0; }
-.slider {
-  position: absolute;
-  cursor: pointer;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background-color: #333;
-  transition: .3s;
-  border-radius: 20px;
-}
-.slider:before {
-  position: absolute;
-  content: "";
-  height: 14px; width: 14px;
-  left: 3px; bottom: 3px;
-  background-color: white;
-  transition: .3s;
-  border-radius: 50%;
-}
-input:checked + .slider { background-color: #007aff; }
-input:checked + .slider:before { transform: translateX(20px); }
-
-/* Raw Preview Styles */
-.raw-preview-container { margin-bottom: 20px; border-top: 1px solid #333; padding-top: 16px; }
-.raw-preview-box { width: 100%; aspect-ratio: 1; background: #111; border-radius: 8px; overflow: hidden; display: flex; justify-content: center; align-items: center; border: 1px solid #444; }
-.raw-preview-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
-
-.progress-section, .download-section { margin-bottom: 20px; }
-.download-section { text-align: center; padding: 20px 0; }
-.status-icon { font-size: 40px; color: #007aff; margin-bottom: 12px; }
-.status-text { font-size: 14px; color: #ccc; margin-bottom: 16px; }
-
-.progress-bar-bg { height: 8px; background: #1a1a1a; border-radius: 4px; overflow: hidden; margin-bottom: 8px; }
-.progress-bar-fill { height: 100%; background: #007aff; transition: width 0.3s ease; }
-.progress-bar-fill.download { background: #34c759; }
-.progress-text, .progress-percent { font-size: 11px; text-align: center; color: #888; }
-
-.modal-actions { display: flex; justify-content: flex-end; gap: 12px; }
-button { padding: 10px 20px; border-radius: 6px; border: none; cursor: pointer; font-size: 13px; font-weight: 500; transition: opacity 0.2s; }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
-.cancel { background: #444; color: white; }
-.confirm { background: #007aff; color: white; }
-.generate-btn { background: linear-gradient(135deg, #007aff, #5856d6); }
-</style>

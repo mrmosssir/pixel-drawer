@@ -1,461 +1,417 @@
 <script setup lang="ts">
-import type { Tool, Layer, SelectionRect } from '../types';
+import { ref, computed } from 'vue';
+import {
+  Brush,
+  Eraser,
+  Pipette,
+  PaintBucket,
+  Slash,
+  Square,
+  Circle,
+  BoxSelect,
+  Lasso,
+  Hand,
+  Grid3x3,
+  FlipHorizontal2,
+  FlipVertical2,
+  RotateCw,
+  Trash2,
+  Check,
+  X,
+  Eye,
+  EyeOff,
+  Lock,
+  Unlock,
+  ChevronUp,
+  ChevronDown,
+  Copy,
+  Plus,
+  Sparkles,
+} from 'lucide-vue-next';
+import { useProjectStore } from '../stores/projectStore';
+import { useToolStore } from '../stores/toolStore';
+import type { Tool } from '../types';
+import LayerThumbnail from './LayerThumbnail.vue';
 
-const props = defineProps<{
-  currentTool: Tool;
-  currentColor: string;
-  zoom: number;
-  width: number;
-  height: number;
-  layers: Layer[];
-  activeLayerId: string;
-  selectionRect: SelectionRect | null;
-  onAddLayer: () => void;
-  onRemoveLayer: (id: string) => void;
-  onToggleVisibility: (id: string) => void;
-  onToggleLock: (id: string) => void;
-  onMoveUp: (id: string) => void;
-  onMoveDown: (id: string) => void;
-  onFlipSelection: (dir: 'horizontal' | 'vertical') => void;
-  onRotateSelection: () => void;
-  onClearLayer: () => void;
-  onStampFloatingSelection: () => void;
-  onCancelFloatingSelection: () => void;
-  floatingSelection: any | null;
-  disabled?: boolean;
-}>();
+const project = useProjectStore();
+const tool = useToolStore();
 
-const emit = defineEmits<{
-  (e: 'update:currentTool', tool: Tool): void;
-  (e: 'update:currentColor', color: string): void;
-  (e: 'update:activeLayerId', id: string): void;
-  (e: 'update:selectionRect', rect: SelectionRect | null): void;
-}>();
+const editingLayerId = ref<string | null>(null);
+const editingLayerName = ref('');
+
+const tools: { id: Tool; label: string; shortcut: string; icon: any }[] = [
+  { id: 'brush', label: 'Brush', shortcut: 'B', icon: Brush },
+  { id: 'eraser', label: 'Eraser', shortcut: 'E', icon: Eraser },
+  { id: 'eyedropper', label: 'Eyedropper', shortcut: 'I', icon: Pipette },
+  { id: 'bucket', label: 'Fill Bucket', shortcut: 'G', icon: PaintBucket },
+  { id: 'line', label: 'Line', shortcut: '', icon: Slash },
+  { id: 'rectangle', label: 'Rectangle', shortcut: '', icon: Square },
+  { id: 'ellipse', label: 'Ellipse', shortcut: '', icon: Circle },
+  { id: 'selection-marquee', label: 'Rect Select', shortcut: 'M', icon: BoxSelect },
+  { id: 'selection-lasso', label: 'Lasso Select', shortcut: 'L', icon: Lasso },
+  { id: 'hand', label: 'Pan Hand', shortcut: 'H', icon: Hand },
+];
+
+const reversedLayers = computed(() => [...project.layersMeta].reverse());
+const activeLayerMeta = computed(() =>
+  project.layersMeta.find((l) => l.id === project.activeLayerId),
+);
+
+const startRename = (id: string, currentName: string) => {
+  editingLayerId.value = id;
+  editingLayerName.value = currentName;
+};
+
+const finishRename = (id: string) => {
+  if (editingLayerId.value === id) {
+    project.renameLayer(id, editingLayerName.value);
+    editingLayerId.value = null;
+  }
+};
 </script>
 
 <template>
-  <aside class="sidebar" :class="{ 'is-disabled': disabled }">
-    <div class="section">
-      <label class="section-label">Tools</label>
-      <div class="tool-grid">
-        <button 
-          title="Brush (B)"
-          :class="{ active: currentTool === 'brush' }" 
-          @click="!disabled && emit('update:currentTool', 'brush')"
+  <aside
+    class="flex w-60 shrink-0 flex-col border-r border-zinc-800 bg-surface-900 text-zinc-200 transition-opacity"
+    :class="{ 'pointer-events-none opacity-40 grayscale': !project.hasCanvas }"
+  >
+    <!-- Tools Section -->
+    <section class="border-b border-zinc-800 p-3">
+      <div class="mb-2 flex items-center justify-between">
+        <span class="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">Tools</span>
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] transition-colors"
+          :class="
+            tool.showGrid
+              ? 'bg-blue-500/20 text-blue-400'
+              : 'bg-surface-800 text-zinc-400 hover:text-zinc-200'
+          "
+          title="Toggle Pixel Grid"
+          @click="tool.showGrid = !tool.showGrid"
         >
-          <i class="fas fa-paint-brush"></i>
-        </button>
-        <button 
-          title="Eraser (E)"
-          :class="{ active: currentTool === 'eraser' }" 
-          @click="!disabled && emit('update:currentTool', 'eraser')"
-        >
-          <i class="fas fa-eraser"></i>
-        </button>
-        <button 
-          title="Bucket (G)"
-          :class="{ active: currentTool === 'bucket' }" 
-          @click="!disabled && emit('update:currentTool', 'bucket')"
-        >
-          <i class="fas fa-fill-drip"></i>
-        </button>
-        <button 
-          title="Hand (H)"
-          :class="{ active: currentTool === 'hand' }" 
-          @click="!disabled && emit('update:currentTool', 'hand')"
-        >
-          <i class="fas fa-hand"></i>
-        </button>
-        <button 
-          title="Line"
-          :class="{ active: currentTool === 'line' }" 
-          @click="!disabled && emit('update:currentTool', 'line')"
-        >
-          <i class="fas fa-slash"></i>
-        </button>
-        <button 
-          title="Rectangle"
-          :class="{ active: currentTool === 'rectangle' }" 
-          @click="!disabled && emit('update:currentTool', 'rectangle')"
-        >
-          <i class="far fa-square"></i>
-        </button>
-        <button 
-          title="Ellipse"
-          :class="{ active: currentTool === 'ellipse' }" 
-          @click="!disabled && emit('update:currentTool', 'ellipse')"
-        >
-          <i class="far fa-circle"></i>
-        </button>
-        <button 
-          title="Rect Select (M)"
-          :class="{ active: currentTool === 'selection-marquee' || currentTool === 'selection' }" 
-          @click="!disabled && emit('update:currentTool', 'selection-marquee')"
-        >
-          <i class="fas fa-vector-square"></i>
-        </button>
-        <button 
-          title="Lasso Select (L)"
-          :class="{ active: currentTool === 'selection-lasso' }" 
-          @click="!disabled && emit('update:currentTool', 'selection-lasso')"
-        >
-          <i class="fas fa-magic"></i>
+          <Grid3x3 class="h-3 w-3" />
+          Grid
         </button>
       </div>
-    </div>
 
-    <div v-if="selectionRect || floatingSelection" class="section selection-actions">
-      <label class="section-label">Selection</label>
-      <div v-if="floatingSelection" class="floating-confirm-row">
-        <button @click="onStampFloatingSelection" class="confirm-btn" title="Confirm (Enter)">
-          <i class="fas fa-check"></i>
-        </button>
-        <button @click="onCancelFloatingSelection" class="cancel-btn" title="Cancel (Esc)">
-          <i class="fas fa-times"></i>
-        </button>
-      </div>
-      <div v-else class="action-grid">
-        <button @click="onFlipSelection('horizontal')" title="Flip Horizontal (H)">
-          <i class="fas fa-arrows-left-right"></i>
-        </button>
-        <button @click="onFlipSelection('vertical')" title="Flip Vertical (V)">
-          <i class="fas fa-arrows-up-down"></i>
-        </button>
-        <button @click="onRotateSelection" title="Rotate 90° (R)">
-          <i class="fas fa-rotate-right"></i>
-        </button>
-        <button @click="onClearLayer" title="Clear Pixels (Del)">
-          <i class="fas fa-eraser"></i>
-        </button>
-        <button @click="emit('update:selectionRect', null)" title="Deselect (Esc)">
-          <i class="fas fa-times"></i>
+      <div class="grid grid-cols-5 gap-1">
+        <button
+          v-for="t in tools"
+          :key="t.id"
+          type="button"
+          class="flex h-8 items-center justify-center rounded border transition-colors"
+          :class="
+            tool.currentTool === t.id
+              ? 'border-blue-500 bg-blue-600 text-white shadow-sm'
+              : 'border-zinc-700/70 bg-surface-800 text-zinc-300 hover:bg-surface-750 hover:text-white'
+          "
+          :title="t.shortcut ? `${t.label} (${t.shortcut})` : t.label"
+          @click="tool.currentTool = t.id"
+        >
+          <component :is="t.icon" class="h-4 w-4" />
         </button>
       </div>
-    </div>
-    
-    <div class="section">
-      <label class="section-label">Color</label>
-      <div class="color-picker-row">
-        <input 
-          type="color" 
-          :value="currentColor" 
-          @input="e => !disabled && emit('update:currentColor', (e.target as HTMLInputElement).value)" 
-          :disabled="disabled"
+
+      <!-- Brush Size -->
+      <div
+        v-if="tool.currentTool === 'brush' || tool.currentTool === 'eraser'"
+        class="mt-2.5 flex items-center justify-between gap-2"
+      >
+        <span class="text-[11px] text-zinc-400">Size</span>
+        <div class="flex gap-1">
+          <button
+            v-for="s in [1, 2, 3, 4]"
+            :key="s"
+            type="button"
+            class="h-6 w-6 rounded text-[11px] font-medium transition-colors"
+            :class="
+              tool.brushSize === s
+                ? 'bg-blue-600 text-white'
+                : 'bg-surface-800 text-zinc-400 hover:bg-surface-750 hover:text-white'
+            "
+            @click="tool.brushSize = s"
+          >
+            {{ s }}
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Selection / Floating Transform Actions -->
+    <section
+      v-if="project.hasSelection || project.hasFloatingSelection"
+      class="border-b border-zinc-800 bg-blue-950/20 p-3"
+    >
+      <div class="mb-2 flex items-center justify-between">
+        <span class="text-[10px] font-semibold tracking-wider text-blue-400 uppercase">
+          {{ project.hasFloatingSelection ? 'Transform' : 'Selection' }}
+        </span>
+      </div>
+
+      <div class="grid grid-cols-5 gap-1">
+        <button
+          type="button"
+          class="flex h-7 items-center justify-center rounded border border-zinc-700 bg-surface-800 text-zinc-200 hover:bg-surface-700"
+          title="Flip Horizontal"
+          @click="project.flipSelection('horizontal')"
+        >
+          <FlipHorizontal2 class="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          class="flex h-7 items-center justify-center rounded border border-zinc-700 bg-surface-800 text-zinc-200 hover:bg-surface-700"
+          title="Flip Vertical"
+          @click="project.flipSelection('vertical')"
+        >
+          <FlipVertical2 class="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          class="flex h-7 items-center justify-center rounded border border-zinc-700 bg-surface-800 text-zinc-200 hover:bg-surface-700"
+          title="Rotate 90° CW"
+          @click="project.rotateSelection90()"
+        >
+          <RotateCw class="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          class="flex h-7 items-center justify-center rounded border border-zinc-700 bg-surface-800 text-zinc-200 hover:bg-red-600/80 hover:text-white"
+          title="Delete Selected Pixels (Del)"
+          @click="project.deleteSelectedPixels()"
+        >
+          <Trash2 class="h-3.5 w-3.5" />
+        </button>
+        <button
+          v-if="!project.hasFloatingSelection"
+          type="button"
+          class="flex h-7 items-center justify-center rounded border border-zinc-700 bg-surface-800 text-zinc-200 hover:bg-surface-700"
+          title="Deselect (Esc)"
+          @click="project.clearSelection()"
+        >
+          <X class="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div v-if="project.hasFloatingSelection" class="mt-2 grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          class="flex h-7 items-center justify-center gap-1 rounded bg-emerald-600 text-xs font-medium text-white hover:bg-emerald-500"
+          title="Commit (Enter)"
+          @click="project.stampFloatingSelection()"
+        >
+          <Check class="h-3.5 w-3.5" /> Commit
+        </button>
+        <button
+          type="button"
+          class="flex h-7 items-center justify-center gap-1 rounded bg-zinc-700 text-xs font-medium text-zinc-200 hover:bg-zinc-600"
+          title="Cancel (Esc)"
+          @click="project.cancelFloatingSelection()"
+        >
+          <X class="h-3.5 w-3.5" /> Cancel
+        </button>
+      </div>
+    </section>
+
+    <!-- Color & Palette Section -->
+    <section class="border-b border-zinc-800 p-3">
+      <div class="mb-2 flex items-center justify-between">
+        <span class="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">Color</span>
+        <span class="font-mono text-[11px] text-zinc-400">{{ tool.currentColor.toUpperCase() }}</span>
+      </div>
+
+      <div class="mb-2.5 flex items-center gap-2">
+        <input
+          type="color"
+          :value="tool.currentColor"
+          class="h-8 w-10 cursor-pointer rounded border border-zinc-700 bg-transparent p-0"
+          @input="(e) => tool.setColor((e.target as HTMLInputElement).value)"
         />
-        <span class="color-hex">{{ currentColor.toUpperCase() }}</span>
+        <div class="grid flex-1 grid-cols-8 gap-1">
+          <button
+            v-for="swatch in tool.palette"
+            :key="swatch"
+            type="button"
+            class="h-4 w-full rounded-sm border transition-transform hover:scale-110"
+            :class="
+              tool.currentColor.toLowerCase() === swatch.toLowerCase()
+                ? 'border-white ring-1 ring-blue-500'
+                : 'border-zinc-700/80'
+            "
+            :style="{ backgroundColor: swatch }"
+            :title="swatch"
+            @click="tool.setColor(swatch)"
+          />
+        </div>
       </div>
-    </div>
+    </section>
 
-    <div class="layers-panel">
-      <div class="layers-header">
-        <span class="panel-title">LAYERS</span>
+    <!-- Layers Panel -->
+    <section class="flex min-h-0 flex-1 flex-col bg-surface-950/40">
+      <div class="flex items-center justify-between border-b border-zinc-800 bg-surface-900 px-3 py-2">
+        <span class="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">Layers</span>
+        <span class="text-[10px] text-zinc-500">{{ project.layersMeta.length }}</span>
       </div>
-      
-      <div class="layers-list">
-        <div 
-          v-for="layer in [...layers].reverse()" 
-          :key="layer.id" 
-          class="layer-item"
-          :class="{ active: activeLayerId === layer.id, locked: layer.locked, hidden: !layer.visible }"
-          @click="!disabled && emit('update:activeLayerId', layer.id)"
+
+      <!-- Active Layer Opacity -->
+      <div
+        v-if="activeLayerMeta"
+        class="flex items-center gap-2 border-b border-zinc-800/80 bg-surface-900/60 px-3 py-1.5"
+      >
+        <span class="text-[10px] text-zinc-400">Opacity</span>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          :value="Math.round(activeLayerMeta.opacity * 100)"
+          class="h-1 flex-1 accent-blue-500"
+          @input="
+            (e) =>
+              project.setLayerOpacity(
+                activeLayerMeta!.id,
+                Number((e.target as HTMLInputElement).value) / 100,
+              )
+          "
+        />
+        <span class="w-7 text-right font-mono text-[10px] text-zinc-400">
+          {{ Math.round(activeLayerMeta.opacity * 100) }}%
+        </span>
+      </div>
+
+      <!-- Layer List -->
+      <div class="flex-1 overflow-y-auto">
+        <div
+          v-for="layer in reversedLayers"
+          :key="layer.id"
+          class="flex items-center gap-2 border-b border-zinc-800/60 px-2 py-1.5 transition-colors"
+          :class="[
+            project.activeLayerId === layer.id
+              ? 'border-l-2 border-l-blue-500 bg-surface-800 text-white'
+              : 'hover:bg-surface-850 text-zinc-300',
+            !layer.visible ? 'opacity-50' : '',
+          ]"
+          @click="project.setActiveLayer(layer.id)"
         >
-          <div class="layer-main">
-            <span 
-              class="layer-vis-toggle" 
-              @click.stop="!disabled && onToggleVisibility(layer.id)"
-              :title="layer.visible ? 'Hide' : 'Show'"
-            >
-              <i :class="layer.visible ? 'fas fa-eye' : 'fas fa-eye-slash'"></i>
-            </span>
-            <div class="layer-thumb"></div>
-            <span class="layer-name">{{ layer.name }}</span>
-            <span 
-              v-if="layer.locked"
-              class="layer-lock-status" 
-              @click.stop="!disabled && onToggleLock(layer.id)"
-              title="Locked"
-            >
-              <i class="fas fa-lock"></i>
+          <button
+            type="button"
+            class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 hover:bg-surface-700 hover:text-white"
+            :title="layer.visible ? 'Hide Layer' : 'Show Layer'"
+            @click.stop="project.toggleLayerVisibility(layer.id)"
+          >
+            <Eye v-if="layer.visible" class="h-3.5 w-3.5" />
+            <EyeOff v-else class="h-3.5 w-3.5 text-zinc-600" />
+          </button>
+
+          <LayerThumbnail :layerId="layer.id" />
+
+          <div class="min-w-0 flex-1" @dblclick.stop="startRename(layer.id, layer.name)">
+            <input
+              v-if="editingLayerId === layer.id"
+              v-model="editingLayerName"
+              type="text"
+              class="w-full rounded border border-blue-500 bg-surface-950 px-1 py-0.5 text-xs text-white outline-none"
+              autofocus
+              @blur="finishRename(layer.id)"
+              @keydown.enter="finishRename(layer.id)"
+              @keydown.escape="editingLayerId = null"
+              @click.stop
+            />
+            <span v-else class="block truncate text-xs" :title="`${layer.name} (Double-click to rename)`">
+              {{ layer.name }}
             </span>
           </div>
-        </div>
-      </div>
 
-      <div class="layers-footer">
-        <div class="footer-actions">
-          <button @click="!disabled && onMoveUp(activeLayerId)" title="Move Up">
-            <i class="fas fa-chevron-up"></i>
-          </button>
-          <button @click="!disabled && onMoveDown(activeLayerId)" title="Move Down">
-            <i class="fas fa-chevron-down"></i>
-          </button>
-          <button @click="!disabled && onClearLayer" title="Clear Layer">
-            <i class="fas fa-broom"></i>
-          </button>
-          <button @click="!disabled && onToggleLock(activeLayerId)" :title="layers.find(l => l.id === activeLayerId)?.locked ? 'Unlock' : 'Lock'">
-            <i :class="layers.find(l => l.id === activeLayerId)?.locked ? 'fas fa-lock' : 'fas fa-unlock'"></i>
-          </button>
-          <button @click="!disabled && onAddLayer" title="New Layer">
-            <i class="fas fa-plus"></i>
-          </button>
-          <button 
-            v-if="layers.length > 1"
-            @click="!disabled && onRemoveLayer(activeLayerId)" 
-            title="Delete Active Layer"
+          <button
+            v-if="layer.locked"
+            type="button"
+            class="flex h-5 w-5 shrink-0 items-center justify-center text-amber-400 hover:text-amber-300"
+            title="Unlock Layer"
+            @click.stop="project.toggleLayerLock(layer.id)"
           >
-            <i class="fas fa-trash-can"></i>
+            <Lock class="h-3 w-3" />
           </button>
         </div>
       </div>
-    </div>
 
-    <div class="info">
-      <span>{{ disabled ? '0 x 0' : width + ' x ' + height }}</span>
-      <span>{{ disabled ? '0.0' : zoom.toFixed(1) }}x</span>
-    </div>
+      <!-- Layer Footer Actions -->
+      <div class="flex items-center justify-between border-t border-zinc-800 bg-surface-900 px-2 py-1.5">
+        <div class="flex items-center gap-0.5">
+          <button
+            type="button"
+            class="flex h-7 w-7 items-center justify-center rounded text-zinc-400 hover:bg-surface-750 hover:text-white"
+            title="Move Layer Up"
+            @click="project.moveLayerUp(project.activeLayerId)"
+          >
+            <ChevronUp class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            class="flex h-7 w-7 items-center justify-center rounded text-zinc-400 hover:bg-surface-750 hover:text-white"
+            title="Move Layer Down"
+            @click="project.moveLayerDown(project.activeLayerId)"
+          >
+            <ChevronDown class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            class="flex h-7 w-7 items-center justify-center rounded text-zinc-400 hover:bg-surface-750 hover:text-white"
+            title="Duplicate Layer"
+            @click="project.duplicateLayer(project.activeLayerId)"
+          >
+            <Copy class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            class="flex h-7 w-7 items-center justify-center rounded text-zinc-400 hover:bg-surface-750 hover:text-white"
+            :title="activeLayerMeta?.locked ? 'Unlock Layer' : 'Lock Layer'"
+            @click="project.toggleLayerLock(project.activeLayerId)"
+          >
+            <Lock v-if="activeLayerMeta?.locked" class="h-3.5 w-3.5 text-amber-400" />
+            <Unlock v-else class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            class="flex h-7 w-7 items-center justify-center rounded text-zinc-400 hover:bg-surface-750 hover:text-white"
+            title="Clear Layer Pixels"
+            @click="project.clearActiveLayer()"
+          >
+            <Sparkles class="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div class="flex items-center gap-0.5">
+          <button
+            type="button"
+            class="flex h-7 w-7 items-center justify-center rounded text-zinc-300 hover:bg-blue-600 hover:text-white"
+            title="New Layer"
+            @click="project.addLayer()"
+          >
+            <Plus class="h-4 w-4" />
+          </button>
+          <button
+            v-if="project.layersMeta.length > 1"
+            type="button"
+            class="flex h-7 w-7 items-center justify-center rounded text-zinc-400 hover:bg-red-600/80 hover:text-white"
+            title="Delete Active Layer"
+            @click="project.removeLayer(project.activeLayerId)"
+          >
+            <Trash2 class="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Canvas Info Bar -->
+    <footer class="flex items-center justify-between border-t border-zinc-800 bg-surface-950 px-3 py-1.5 font-mono text-[10px] text-zinc-500">
+      <span>{{ project.hasCanvas ? `${project.width} × ${project.height} px` : 'No Canvas' }}</span>
+      <button
+        type="button"
+        class="hover:text-zinc-300"
+        title="Reset Zoom & Pan"
+        @click="tool.resetView()"
+      >
+        {{ project.hasCanvas ? `${Math.round(tool.zoom * 100)}%` : '0%' }}
+      </button>
+    </footer>
   </aside>
 </template>
-
-<style scoped>
-.sidebar {
-  width: 200px;
-  background-color: #383838;
-  display: flex;
-  flex-direction: column;
-  border-right: 1px solid #1a1a1a;
-  color: #ccc;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-}
-
-.sidebar.is-disabled {
-  filter: grayscale(1);
-  opacity: 0.5;
-  pointer-events: none;
-}
-
-.section {
-  padding: 12px;
-  border-bottom: 1px solid #282828;
-}
-
-.section-label {
-  display: block;
-  font-size: 10px;
-  font-weight: bold;
-  margin-bottom: 8px;
-  color: #888;
-  text-transform: uppercase;
-}
-
-.tool-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-}
-
-.sidebar button {
-  background-color: #454545;
-  border: 1px solid #222;
-  border-radius: 2px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #eee;
-  transition: all 0.1s;
-}
-
-.tool-grid button {
-  width: 100%;
-  height: 32px;
-  font-size: 14px;
-}
-
-.action-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-}
-
-.action-grid button {
-  height: 28px;
-  font-size: 12px;
-}
-
-.sidebar button:hover {
-  background-color: #505050;
-  color: #fff;
-}
-
-.sidebar button.active {
-  background-color: #007aff;
-  border-color: #005bb7;
-  color: white;
-}
-
-.color-picker-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-input[type="color"] {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid #1a1a1a;
-  background: none;
-  cursor: pointer;
-}
-
-.color-hex {
-  font-size: 11px;
-  font-family: monospace;
-  color: #888;
-}
-
-.layers-panel {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  background-color: #2b2b2b;
-  min-height: 0;
-}
-
-.layers-header {
-  background-color: #383838;
-  padding: 6px 10px;
-  border-top: 1px solid #4a4a4a;
-  border-bottom: 1px solid #1a1a1a;
-}
-
-.panel-title {
-  font-size: 10px;
-  font-weight: bold;
-  letter-spacing: 0.05em;
-  color: #999;
-}
-
-.layers-list {
-  flex: 1;
-  overflow-y: auto;
-}
-
-.layer-item {
-  height: 36px;
-  border-bottom: 1px solid #1a1a1a;
-  cursor: default;
-  display: flex;
-  align-items: center;
-  padding: 0 4px;
-}
-
-.layer-item:hover {
-  background-color: #353535;
-}
-
-.layer-item.active {
-  background-color: #4a4a4a;
-  color: white;
-  border-left: 3px solid #007aff;
-}
-
-.layer-main {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 100%;
-  gap: 8px;
-  padding-left: 4px;
-}
-
-.layer-vis-toggle {
-  width: 20px;
-  text-align: center;
-  font-size: 12px;
-  cursor: pointer;
-  color: #666;
-}
-
-.layer-item.active .layer-vis-toggle {
-  color: #ccc;
-}
-
-.layer-vis-toggle:hover {
-  color: #fff;
-}
-
-.layer-thumb {
-  width: 28px;
-  height: 22px;
-  background-color: #eee;
-  background-image: linear-gradient(45deg, #ccc 25%, transparent 25%), 
-                    linear-gradient(-45deg, #ccc 25%, transparent 25%), 
-                    linear-gradient(45deg, transparent 75%, #ccc 75%), 
-                    linear-gradient(-45deg, transparent 75%, #ccc 75%);
-  background-size: 4px 4px;
-  background-position: 0 0, 0 2px, 2px -2px, -2px 0px;
-  border: 1px solid #111;
-  border-radius: 2px;
-}
-
-.layer-name {
-  flex: 1;
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #aaa;
-}
-
-.layer-item.active .layer-name {
-  color: #fff;
-}
-
-.layer-lock-status {
-  font-size: 11px;
-  margin-right: 8px;
-  color: #888;
-}
-
-.layer-item.hidden .layer-name {
-  opacity: 0.3;
-}
-
-.layers-footer {
-  background-color: #383838;
-  padding: 4px 8px;
-  border-top: 1px solid #1a1a1a;
-}
-
-.footer-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-}
-
-.footer-actions button {
-  width: 28px;
-  height: 28px;
-  background: transparent;
-  border: none;
-  font-size: 12px;
-  color: #aaa;
-  border-radius: 3px;
-}
-
-.footer-actions button:hover {
-  background: #4a4a4a;
-  color: #fff;
-}
-
-.info {
-  background-color: #282828;
-  padding: 6px 12px;
-  font-size: 10px;
-  display: flex;
-  justify-content: space-between;
-  color: #666;
-  border-top: 1px solid #1a1a1a;
-}
-</style>

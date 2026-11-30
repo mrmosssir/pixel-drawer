@@ -16,95 +16,59 @@ const newHeight = ref(props.currentHeight);
 
 const handleResize = () => {
   if (newWidth.value > 0 && newHeight.value > 0) {
-    emit('resize', newWidth.value, newHeight.value);
+    emit('resize', Math.min(512, newWidth.value), Math.min(512, newHeight.value));
+    emit('close');
   }
 };
 </script>
 
 <template>
-  <div class="modal-overlay" @click.self="emit('close')">
-    <div class="modal-content">
-      <h3>Canvas Size</h3>
-      <div class="form-group">
-        <label>Width</label>
-        <input type="number" v-model.number="newWidth" min="1" max="512" />
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
+    @click.self="emit('close')"
+  >
+    <div class="w-80 rounded-xl border border-zinc-700/80 bg-surface-850 p-5 shadow-2xl">
+      <h3 class="mb-4 text-sm font-semibold tracking-wide text-blue-400 uppercase">Canvas Size</h3>
+
+      <div class="mb-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <label class="text-xs text-zinc-300">Width (cells)</label>
+          <input
+            v-model.number="newWidth"
+            type="number"
+            min="1"
+            max="512"
+            class="w-24 rounded-lg border border-zinc-700 bg-surface-950 px-2.5 py-1.5 text-sm text-white outline-none focus:border-blue-500"
+          />
+        </div>
+        <div class="flex items-center justify-between">
+          <label class="text-xs text-zinc-300">Height (cells)</label>
+          <input
+            v-model.number="newHeight"
+            type="number"
+            min="1"
+            max="512"
+            class="w-24 rounded-lg border border-zinc-700 bg-surface-950 px-2.5 py-1.5 text-sm text-white outline-none focus:border-blue-500"
+          />
+        </div>
       </div>
-      <div class="form-group">
-        <label>Height</label>
-        <input type="number" v-model.number="newHeight" min="1" max="512" />
-      </div>
-      <div class="actions">
-        <button class="cancel" @click="emit('close')">Cancel</button>
-        <button class="confirm" @click="handleResize">Resize</button>
+
+      <div class="flex justify-end gap-2">
+        <button
+          type="button"
+          class="rounded-lg bg-zinc-700 px-4 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-600"
+          @click="emit('close')"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+          @click="handleResize"
+        >
+          Resize
+        </button>
       </div>
     </div>
   </div>
 </template>
-
-<style scoped>
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  background: rgba(0, 0, 0, 0.7);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-}
-
-.modal-content {
-  background: #2d2d2d;
-  padding: 25px;
-  border-radius: 8px;
-  border: 1px solid #444;
-  width: 300px;
-  box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-}
-
-h3 { margin-top: 0; color: #007aff; font-size: 16px; margin-bottom: 20px; }
-
-.form-group {
-  margin-bottom: 15px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-label { font-size: 13px; color: #ccc; }
-
-input {
-  background: #1a1a1a;
-  border: 1px solid #444;
-  color: white;
-  padding: 5px 10px;
-  border-radius: 4px;
-  width: 80px;
-  outline: none;
-}
-
-input:focus { border-color: #007aff; }
-
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 25px;
-}
-
-button {
-  padding: 8px 16px;
-  border-radius: 4px;
-  border: none;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.cancel { background: #444; color: white; }
-.cancel:hover { background: #555; }
-
-.confirm { background: #007aff; color: white; }
-.confirm:hover { background: #006ae6; }
-</style>

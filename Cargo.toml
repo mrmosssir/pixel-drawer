@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    "common",
     "src-tauri",
 ]
 resolver = "2"

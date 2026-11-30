@@ -4,6 +4,7 @@ import { ref, computed } from 'vue';
 const props = defineProps<{
   canvasWidth: number;
   canvasHeight: number;
+  defaultScale: number;
 }>();
 
 const emit = defineEmits<{
@@ -11,10 +12,10 @@ const emit = defineEmits<{
   (e: 'close'): void;
 }>();
 
-const scale = ref(10); // Default 10x10 per pixel
+const scale = ref(props.defaultScale || 10);
 
-const finalWidth = computed(() => props.canvasWidth * scale.value);
-const finalHeight = computed(() => props.canvasHeight * scale.value);
+const finalWidth = computed(() => props.canvasWidth * Math.max(1, scale.value));
+const finalHeight = computed(() => props.canvasHeight * Math.max(1, scale.value));
 
 const handleExport = () => {
   if (scale.value > 0) {
@@ -25,105 +26,68 @@ const handleExport = () => {
 </script>
 
 <template>
-  <div class="modal-overlay" @click.self="emit('close')">
-    <div class="modal-content">
-      <h3>Export PNG</h3>
-      <div class="input-group">
-        <label>Pixel Size (each grid cell)</label>
-        <div class="input-row">
-           <input type="number" v-model.number="scale" min="1" max="100" />
-           <span>px</span>
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
+    @click.self="emit('close')"
+  >
+    <div class="w-84 rounded-xl border border-zinc-700/80 bg-surface-850 p-5 shadow-2xl">
+      <h3 class="mb-4 text-sm font-semibold tracking-wide text-blue-400 uppercase">Export PNG</h3>
+
+      <div class="mb-4">
+        <label class="mb-1.5 block text-xs font-medium text-zinc-300">
+          Scale Factor (px per cell)
+        </label>
+        <div class="flex items-center gap-2">
+          <input
+            v-model.number="scale"
+            type="number"
+            min="1"
+            max="64"
+            class="w-24 rounded-lg border border-zinc-700 bg-surface-950 px-2.5 py-1.5 text-sm text-white outline-none focus:border-blue-500"
+          />
+          <div class="flex gap-1">
+            <button
+              v-for="s in [1, 4, 8, 16]"
+              :key="s"
+              type="button"
+              class="rounded border px-2 py-1 text-xs"
+              :class="
+                scale === s
+                  ? 'border-blue-500 bg-blue-600/20 text-blue-300'
+                  : 'border-zinc-700 bg-surface-900 text-zinc-400 hover:text-white'
+              "
+              @click="scale = s"
+            >
+              {{ s }}x
+            </button>
+          </div>
         </div>
-        <p class="hint">1 means 1:1 pixel art. Higher values scale up the image.</p>
+        <p class="mt-1.5 text-[11px] text-zinc-500">
+          1x exports 1:1 pixel art. Higher values upscale crisply with Nearest Neighbor.
+        </p>
       </div>
 
-      <div class="info-group">
-        <div class="info-row">
-          <label>Final Image Size:</label>
-          <span>{{ finalWidth }} x {{ finalHeight }} px</span>
-        </div>
+      <div class="mb-5 flex items-center justify-between rounded-lg border border-dashed border-zinc-700 bg-surface-900 px-3 py-2 text-xs">
+        <span class="text-zinc-400">Output Size</span>
+        <span class="font-mono font-semibold text-white">{{ finalWidth }} × {{ finalHeight }} px</span>
       </div>
 
-      <div class="modal-actions">
-        <button class="cancel" @click="emit('close')">Cancel</button>
-        <button class="confirm" @click="handleExport">Export</button>
+      <div class="flex justify-end gap-2">
+        <button
+          type="button"
+          class="rounded-lg bg-zinc-700 px-4 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-600"
+          @click="emit('close')"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+          @click="handleExport"
+        >
+          Export PNG
+        </button>
       </div>
     </div>
   </div>
 </template>
-
-<style scoped>
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  background: rgba(0, 0, 0, 0.7);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 2000;
-}
-
-.modal-content {
-  background: #2a2a2a;
-  padding: 24px;
-  border-radius: 12px;
-  width: 320px;
-  box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-  border: 1px solid #444;
-}
-
-h3 { margin-top: 0; color: #007aff; font-size: 16px; margin-bottom: 20px; }
-
-.input-group { margin-bottom: 20px; }
-label { display: block; margin-bottom: 8px; font-size: 13px; color: #ccc; }
-
-.input-row { display: flex; align-items: center; gap: 8px; }
-.input-row span { color: #888; font-size: 13px; }
-
-input {
-  background: #1a1a1a;
-  border: 1px solid #444;
-  color: white;
-  padding: 8px;
-  border-radius: 4px;
-  width: 80px;
-  outline: none;
-}
-
-.hint { font-size: 11px; color: #666; margin-top: 8px; line-height: 1.4; }
-
-.info-group {
-  background: #1a1a1a;
-  padding: 12px;
-  border-radius: 6px;
-  margin-bottom: 24px;
-}
-
-.info-row {
-  display: flex;
-  justify-content: space-between;
-  font-size: 13px;
-}
-.info-row label { margin-bottom: 0; color: #888; }
-.info-row span { color: #fff; font-weight: bold; }
-
-.modal-actions { display: flex; justify-content: flex-end; gap: 12px; }
-
-button {
-  padding: 8px 16px;
-  border-radius: 6px;
-  border: none;
-  cursor: pointer;
-  font-size: 13px;
-  transition: all 0.2s;
-}
-
-.cancel { background: #444; color: white; }
-.cancel:hover { background: #555; }
-
-.confirm { background: #007aff; color: white; }
-.confirm:hover { background: #0063cc; }
-</style>

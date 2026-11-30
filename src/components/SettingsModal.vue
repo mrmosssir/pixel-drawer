@@ -1,170 +1,168 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
+import { X, KeyRound, Sparkles } from 'lucide-vue-next';
 
 const emit = defineEmits<{
   (e: 'close'): void;
 }>();
 
-const geminiApiKey = ref('');
-const hfApiKey = ref('');
-const defaultEngine = ref<'gemini' | 'huggingface' | 'pollinations'>('pollinations');
+const DEFAULT_T2I = 'fal-ai/qwen-image-2512';
+const DEFAULT_EDIT = 'fal-ai/qwen-image-edit-2511';
+
+const hfToken = ref('');
+const t2iModel = ref(DEFAULT_T2I);
+const editModel = ref(DEFAULT_EDIT);
 const errorMsg = ref('');
 
+const t2iPresets = [
+  { id: 'fal-ai/qwen-image-2512', label: 'Qwen-Image 2512 (Recommended)' },
+  { id: 'fal-ai/qwen-image', label: 'Qwen-Image' },
+  { id: 'Qwen/Qwen-Image-2.1', label: 'Qwen-Image 2.1 (HF Inference)' },
+];
+
+const editPresets = [
+  { id: 'fal-ai/qwen-image-edit-2511', label: 'Qwen-Image-Edit 2511 (Recommended)' },
+  { id: 'fal-ai/qwen-image-edit', label: 'Qwen-Image-Edit' },
+  { id: 'Qwen/Qwen-Image-2.1', label: 'Qwen-Image 2.1 (HF Inference)' },
+];
+
 onMounted(() => {
-  geminiApiKey.value = localStorage.getItem('pixel-drawer-gemini-api-key') || '';
-  hfApiKey.value = localStorage.getItem('pixel-drawer-hf-api-key') || '';
-  defaultEngine.value = (localStorage.getItem('pixel-drawer-default-engine') as any) || 'pollinations';
+  hfToken.value = localStorage.getItem('pixel-drawer-hf-api-key') || '';
+  t2iModel.value = localStorage.getItem('pixel-drawer-hf-t2i-model') || DEFAULT_T2I;
+  editModel.value = localStorage.getItem('pixel-drawer-hf-edit-model') || DEFAULT_EDIT;
 });
 
 const handleSave = () => {
   errorMsg.value = '';
-  if (defaultEngine.value === 'gemini' && !geminiApiKey.value.trim()) {
-    errorMsg.value = 'Google Gemini requires an API Key.';
-    return;
-  }
-  if (defaultEngine.value === 'huggingface' && !hfApiKey.value.trim()) {
-    errorMsg.value = 'Hugging Face requires a Token.';
+  if (!hfToken.value.trim()) {
+    errorMsg.value = 'Hugging Face Access Token is required.';
     return;
   }
 
-  localStorage.setItem('pixel-drawer-gemini-api-key', geminiApiKey.value);
-  localStorage.setItem('pixel-drawer-hf-api-key', hfApiKey.value);
-  localStorage.setItem('pixel-drawer-default-engine', defaultEngine.value);
+  localStorage.setItem('pixel-drawer-hf-api-key', hfToken.value.trim());
+  localStorage.setItem('pixel-drawer-hf-t2i-model', t2iModel.value.trim() || DEFAULT_T2I);
+  localStorage.setItem('pixel-drawer-hf-edit-model', editModel.value.trim() || DEFAULT_EDIT);
   emit('close');
 };
 </script>
 
 <template>
-  <div class="modal-overlay" @click.self="emit('close')">
-    <div class="modal-content model-settings">
-      <header class="modal-header">
-        <h3>AI Model Settings</h3>
-        <button class="close-btn" @click="emit('close')">×</button>
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs"
+    @click.self="emit('close')"
+  >
+    <div class="w-[460px] overflow-hidden rounded-xl border border-zinc-700/80 bg-surface-850 shadow-2xl">
+      <header class="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
+        <div class="flex items-center gap-2">
+          <Sparkles class="h-4 w-4 text-blue-400" />
+          <h3 class="text-xs font-semibold tracking-wider text-zinc-200 uppercase">
+            Hugging Face AI Settings (Qwen)
+          </h3>
+        </div>
+        <button type="button" class="text-zinc-500 hover:text-white" @click="emit('close')">
+          <X class="h-4 w-4" />
+        </button>
       </header>
 
-      <div class="modal-body">
-        <div class="input-group">
-          <label>Default AI Engine</label>
-          <div class="engine-selector">
-            <button 
-              :class="{ active: defaultEngine === 'gemini' }" 
-              @click="defaultEngine = 'gemini'"
+      <div class="space-y-4 p-5">
+        <div>
+          <label class="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300 uppercase">
+            <KeyRound class="h-3.5 w-3.5 text-amber-400" />
+            Hugging Face Access Token <span class="text-red-500">*</span>
+          </label>
+          <input
+            v-model="hfToken"
+            type="password"
+            placeholder="hf_..."
+            class="w-full rounded-lg border border-zinc-700 bg-surface-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-500"
+          />
+          <p class="mt-1.5 text-[11px] text-zinc-500">
+            Requires a token with <strong class="text-zinc-300">Inference Providers</strong> permission and active credits / PRO from
+            <a
+              href="https://huggingface.co/settings/tokens"
+              target="_blank"
+              class="text-blue-400 hover:underline"
             >
-              <strong>Google Gemini</strong>
-              <span>Requires API Key</span>
-            </button>
-            <button 
-              :class="{ active: defaultEngine === 'huggingface' }" 
-              @click="defaultEngine = 'huggingface'"
+              Hugging Face Tokens
+            </a>.
+          </p>
+        </div>
+
+        <div class="rounded-lg border border-zinc-800 bg-surface-900 p-3">
+          <label class="mb-1.5 block text-[11px] font-semibold text-zinc-300 uppercase">
+            Text-to-Image Model
+          </label>
+          <div class="mb-2 flex flex-wrap gap-1.5">
+            <button
+              v-for="p in t2iPresets"
+              :key="p.id"
+              type="button"
+              class="rounded border px-2 py-1 text-[11px] transition-colors"
+              :class="
+                t2iModel === p.id
+                  ? 'border-blue-500 bg-blue-600/20 text-blue-300'
+                  : 'border-zinc-700 bg-surface-950 text-zinc-400 hover:text-zinc-200'
+              "
+              @click="t2iModel = p.id"
             >
-              <strong>Hugging Face</strong>
-              <span>Requires Token</span>
-            </button>
-            <button 
-              :class="{ active: defaultEngine === 'pollinations' }" 
-              @click="defaultEngine = 'pollinations'"
-            >
-              <strong>Pollinations</strong>
-              <span>Free / No Key</span>
+              {{ p.label }}
             </button>
           </div>
-        </div>
-
-        <div v-if="defaultEngine === 'gemini'" class="input-group fade-in">
-          <label>Gemini API Key <span class="required">*</span></label>
-          <input 
-            type="password" 
-            v-model="geminiApiKey" 
-            placeholder="Enter your Gemini Key"
+          <input
+            v-model="t2iModel"
+            type="text"
+            placeholder="fal-ai/qwen-image-2512"
+            class="w-full rounded border border-zinc-700 bg-surface-950 px-2.5 py-1.5 font-mono text-xs text-zinc-200 outline-none focus:border-blue-500"
           />
-          <p class="help-text">
-            Get a free key from <a href="https://aistudio.google.com/app/apikey" target="_blank">Google AI Studio</a>.
-          </p>
         </div>
 
-        <div v-if="defaultEngine === 'huggingface'" class="input-group fade-in">
-          <label>Hugging Face Token <span class="required">*</span></label>
-          <input 
-            type="password" 
-            v-model="hfApiKey" 
-            placeholder="Enter HF Access Token (hf_...)"
+        <div class="rounded-lg border border-zinc-800 bg-surface-900 p-3">
+          <label class="mb-1.5 block text-[11px] font-semibold text-zinc-300 uppercase">
+            Image-Edit Model (4-Way Turnaround)
+          </label>
+          <div class="mb-2 flex flex-wrap gap-1.5">
+            <button
+              v-for="p in editPresets"
+              :key="p.id"
+              type="button"
+              class="rounded border px-2 py-1 text-[11px] transition-colors"
+              :class="
+                editModel === p.id
+                  ? 'border-blue-500 bg-blue-600/20 text-blue-300'
+                  : 'border-zinc-700 bg-surface-950 text-zinc-400 hover:text-zinc-200'
+              "
+              @click="editModel = p.id"
+            >
+              {{ p.label }}
+            </button>
+          </div>
+          <input
+            v-model="editModel"
+            type="text"
+            placeholder="fal-ai/qwen-image-edit-2511"
+            class="w-full rounded border border-zinc-700 bg-surface-950 px-2.5 py-1.5 font-mono text-xs text-zinc-200 outline-none focus:border-blue-500"
           />
-          <p class="help-text">
-            Get a token from <a href="https://huggingface.co/settings/tokens" target="_blank">HF Settings</a>.
-          </p>
         </div>
 
-        <div v-if="defaultEngine === 'pollinations'" class="input-group fade-in info-box">
-          <p>Pollinations.ai is used as a fallback engine. It does not require any API Key or configuration.</p>
-        </div>
-
-        <div v-if="errorMsg" class="error-msg fade-in">{{ errorMsg }}</div>
+        <p v-if="errorMsg" class="text-xs font-medium text-red-400">{{ errorMsg }}</p>
       </div>
 
-      <footer class="modal-footer">
-        <button class="cancel" @click="emit('close')">Cancel</button>
-        <button class="confirm" @click="handleSave">Save Changes</button>
+      <footer class="flex justify-end gap-2 border-t border-zinc-800 bg-surface-900 px-5 py-3">
+        <button
+          type="button"
+          class="rounded-lg px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-white"
+          @click="emit('close')"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+          @click="handleSave"
+        >
+          Save Settings
+        </button>
       </footer>
     </div>
   </div>
 </template>
-
-<style scoped>
-.modal-overlay { 
-  position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; 
-  background: rgba(0, 0, 0, 0.7); display: flex; justify-content: center; 
-  align-items: center; z-index: 2000; 
-}
-
-.modal-content { 
-  background: #2a2a2a; border-radius: 12px; width: 420px;
-  box-shadow: 0 10px 40px rgba(0,0,0,0.6); border: 1px solid #444; 
-  color: #eee; display: flex; flex-direction: column; overflow: hidden;
-}
-
-.modal-header { 
-  padding: 16px 20px; border-bottom: 1px solid #333; 
-  display: flex; justify-content: space-between; align-items: center;
-}
-.modal-header h3 { margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.1em; color: #aaa; }
-.close-btn { background: none; border: none; color: #666; font-size: 24px; cursor: pointer; line-height: 1; }
-.close-btn:hover { color: white; }
-
-.modal-body { padding: 24px; }
-.modal-footer { padding: 16px 20px; border-top: 1px solid #333; display: flex; justify-content: flex-end; gap: 12px; background: #222; }
-
-.input-group { margin-bottom: 24px; }
-label { display: block; margin-bottom: 10px; font-size: 11px; color: #666; text-transform: uppercase; font-weight: bold; }
-
-.engine-selector { display: flex; gap: 10px; }
-.engine-selector button { 
-  flex: 1; background: #1a1a1a; border: 1px solid #333; padding: 10px; 
-  border-radius: 8px; text-align: left; cursor: pointer; transition: all 0.2s;
-}
-.engine-selector button:hover { border-color: #555; }
-.engine-selector button.active { border-color: #007aff; background: #252525; }
-
-.engine-selector strong { display: block; color: #eee; font-size: 12px; margin-bottom: 2px; }
-.engine-selector span { font-size: 9px; color: #555; }
-.engine-selector button.active strong { color: #007aff; }
-
-.required { color: #ff3b30; }
-.error-msg { color: #ff3b30; font-size: 12px; margin-top: -12px; margin-bottom: 12px; font-weight: bold; }
-.info-box { background: #1a1a1a; padding: 12px; border-radius: 8px; border-left: 3px solid #007aff; }
-.info-box p { margin: 0; font-size: 12px; color: #888; line-height: 1.5; }
-
-input { 
-  background: #1a1a1a; border: 1px solid #333; color: white; padding: 12px; 
-  border-radius: 6px; width: 100%; outline: none; font-size: 13px;
-}
-input:focus { border-color: #007aff; }
-
-.help-text { font-size: 11px; color: #555; margin-top: 10px; line-height: 1.5; }
-.help-text a { color: #007aff; text-decoration: none; }
-
-button.cancel { background: transparent; color: #888; border: none; cursor: pointer; font-size: 13px; }
-button.confirm { background: #007aff; color: white; border: none; padding: 8px 16px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 13px; }
-
-.fade-in { animation: fadeIn 0.3s ease-in-out; }
-@keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
-</style>

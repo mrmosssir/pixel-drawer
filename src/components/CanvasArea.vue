@@ -1,467 +1,349 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue';
-import type { CanvasData, PixelColor, Tool, SelectionRect, FloatingSelection } from '../types';
+import { ref, onMounted, onUnmounted, watch } from 'vue';
+import { useProjectStore } from '../stores/projectStore';
+import { useToolStore } from '../stores/toolStore';
+import { CanvasRenderer } from '../engine/CanvasRenderer';
+import {
+  getEllipsePixels,
+  getLinePixels,
+  getRectPixels,
+  hexToRgba,
+  type Point,
+} from '../engine/pixelUtils';
 
-const props = defineProps<{
-  canvasData: CanvasData;
-  activeLayerId: string;
-  selectionRect: SelectionRect | null;
-  selectionMask: boolean[];
-  floatingSelection: FloatingSelection | null;
-  isMovingSelection: boolean;
-  currentTool: Tool;
-  currentColor: string;
-  zoom: number;
-  pan: { x: number, y: number };
-  onSaveHistory: () => void;
-  onFloodFill: (x: number, y: number) => void;
-  onCopy: () => void;
-  onPaste: (x: number, y: number) => void;
-  onDelete: () => void;
-  onLiftSelection: () => void;
-  onStampFloatingSelection: () => void;
-  onClearSelection: () => void;
-}>();
+const project = useProjectStore();
+const tool = useToolStore();
 
-const emit = defineEmits<{
-  (e: 'update:canvasData', data: CanvasData): void;
-  (e: 'update:pan', pan: { x: number, y: number }): void;
-  (e: 'update:zoom', zoom: number): void;
-  (e: 'update:selectionRect', rect: SelectionRect | null): void;
-  (e: 'update:selectionMask', mask: boolean[]): void;
-  (e: 'update:floatingSelection', fs: FloatingSelection | null): void;
-  (e: 'update:isMovingSelection', moving: boolean): void;
-}>();
-
-const canvasRef = ref<HTMLCanvasElement | null>(null);
 const containerRef = ref<HTMLElement | null>(null);
+const canvasRef = ref<HTMLCanvasElement | null>(null);
 
-// Interaction states
-const isMouseDown = ref(false);
-const isSelecting = ref(false);
-const isRotating = ref(false);
-const isDrawingShape = ref(false);
-const hasChangedPixels = ref(false);
+let renderer: CanvasRenderer | null = null;
+let resizeObserver: ResizeObserver | null = null;
 
-const selectionStartCoords = ref({ gx: 0, gy: 0 });
-const shapeStartPos = ref({ gx: 0, gy: 0 });
-const currentMouseCoords = ref({ gx: 0, gy: 0 });
-const lastMousePos = ref({ x: 0, y: 0 });
-const dashOffset = ref(0);
-let animationFrame: number;
+// Transient pointer interaction state (non-reactive for zero overhead)
+let isPointerDown = false;
+let isPanning = false;
+let isPainting = false;
+let isSelectingMarquee = false;
+let isSelectingLasso = false;
+let isMovingFloating = false;
+let isRotatingFloating = false;
+let isDrawingShape = false;
 
-const hexToRgba = (hex: string): PixelColor => {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return { r, g, b, a: 255 };
+let lastScreenPos = { x: 0, y: 0 };
+let lastGridPos = { gx: -1, gy: -1 };
+let dragStartGrid = { gx: 0, gy: 0 };
+let shapeCurrentGrid = { gx: 0, gy: 0 };
+let lassoPoints: Point[] = [];
+let hoverGrid: { gx: number; gy: number } | null = null;
+
+const getShapePreview = (): { pixels: Point[]; color: string } | null => {
+  if (!isDrawingShape) return null;
+  let pixels: Point[] = [];
+  if (tool.currentTool === 'line') {
+    pixels = getLinePixels(dragStartGrid.gx, dragStartGrid.gy, shapeCurrentGrid.gx, shapeCurrentGrid.gy);
+  } else if (tool.currentTool === 'rectangle') {
+    pixels = getRectPixels(dragStartGrid.gx, dragStartGrid.gy, shapeCurrentGrid.gx, shapeCurrentGrid.gy);
+  } else if (tool.currentTool === 'ellipse') {
+    pixels = getEllipsePixels(dragStartGrid.gx, dragStartGrid.gy, shapeCurrentGrid.gx, shapeCurrentGrid.gy);
+  }
+  return { pixels, color: tool.currentColor };
 };
 
-const getLinePixels = (x0: number, y0: number, x1: number, y1: number) => {
-  const pixels: { x: number, y: number }[] = [];
-  const dx = Math.abs(x1 - x0);
-  const dy = Math.abs(y1 - y0);
-  const sx = x0 < x1 ? 1 : -1;
-  const sy = y0 < y1 ? 1 : -1;
-  let err = dx - dy;
+const drawNow = () => {
+  if (!renderer) return;
+  const engine = project.getEngine();
+  const showBrushCursor =
+    hoverGrid && (tool.currentTool === 'brush' || tool.currentTool === 'eraser');
 
-  while (true) {
-    pixels.push({ x: x0, y: y0 });
-    if (x0 === x1 && y0 === y1) break;
-    const e2 = 2 * err;
-    if (e2 > -dy) { err -= dy; x0 += sx; }
-    if (e2 < dx) { err += dx; y0 += sy; }
-  }
-  return pixels;
-};
-
-const getRectPixels = (x0: number, y0: number, x1: number, y1: number) => {
-  const pixels: { x: number, y: number }[] = [];
-  const minX = Math.min(x0, x1);
-  const maxX = Math.max(x0, x1);
-  const minY = Math.min(y0, y1);
-  const maxY = Math.max(y0, y1);
-
-  for (let x = minX; x <= maxX; x++) {
-    pixels.push({ x, y: minY });
-    pixels.push({ x, y: maxY });
-  }
-  for (let y = minY + 1; y < maxY; y++) {
-    pixels.push({ x: minX, y });
-    pixels.push({ x: maxX, y });
-  }
-  return pixels;
-};
-
-const getEllipsePixels = (x0: number, y0: number, x1: number, y1: number) => {
-  const pixels: { x: number, y: number }[] = [];
-  const minX = Math.min(x0, x1);
-  const maxX = Math.max(x0, x1);
-  const minY = Math.min(y0, y1);
-  const maxY = Math.max(y0, y1);
-  
-  const width = maxX - minX;
-  const height = maxY - minY;
-  if (width === 0 && height === 0) return [{ x: minX, y: minY }];
-  
-  let a = width, b = height, b1 = b & 1;
-  let dx = 4 * (1 - a) * b * b, dy = 4 * (b1 + 1) * a * a;
-  let err = dx + dy + b1 * a * a, e2: number;
-
-  let xStart = minX, xEnd = maxX;
-  let yStart = minY + Math.floor((b + 1) / 2), yEnd = yStart - b1;
-  a *= 8 * a; b1 = 8 * b * b;
-
-  do {
-    pixels.push({ x: xEnd, y: yStart }, { x: xStart, y: yStart }, { x: xStart, y: yEnd }, { x: xEnd, y: yEnd });
-    e2 = 2 * err;
-    if (e2 <= dy) { yStart++; yEnd--; err += dy += a; }
-    if (e2 >= dx || 2 * err > dy) { xStart++; xEnd--; err += dx += b1; }
-  } while (xStart <= xEnd);
-
-  return pixels;
-};
-
-const draw = () => {
-  if (!canvasRef.value) return;
-  const ctx = canvasRef.value.getContext('2d');
-  if (!ctx) return;
-
-  const dpr = window.devicePixelRatio || 1;
-  const canvasW = canvasRef.value.width / dpr;
-  const canvasH = canvasRef.value.height / dpr;
-
-  ctx.save();
-  ctx.scale(dpr, dpr);
-
-  ctx.fillStyle = '#1a1a1a';
-  ctx.fillRect(0, 0, canvasW, canvasH);
-
-  ctx.translate(canvasW / 2 + props.pan.x, canvasH / 2 + props.pan.y);
-  ctx.scale(props.zoom, props.zoom);
-
-  const cellSize = 20;
-  const worldW = props.canvasData.width * cellSize;
-  const worldH = props.canvasData.height * cellSize;
-  const boardOffsetX = -worldW / 2;
-  const boardOffsetY = -worldH / 2;
-
-  // Background - Checkerboard Pattern
-  for (let y = 0; y < props.canvasData.height * 2; y++) {
-    for (let x = 0; x < props.canvasData.width * 2; x++) {
-      ctx.fillStyle = (x + y) % 2 === 0 ? '#ffffff' : '#f0f0f0';
-      ctx.fillRect(boardOffsetX + x * cellSize / 2, boardOffsetY + y * cellSize / 2, cellSize / 2, cellSize / 2);
-    }
-  }
-
-  // Layers
-  props.canvasData.layers.forEach(layer => {
-    if (!layer.visible) return;
-    layer.pixels.forEach((p, i) => {
-      if (p.a > 0) {
-        const x = i % props.canvasData.width;
-        const y = Math.floor(i / props.canvasData.width);
-        ctx.fillStyle = `rgba(${p.r},${p.g},${p.b},${p.a / 255})`;
-        ctx.fillRect(boardOffsetX + x * cellSize, boardOffsetY + y * cellSize, cellSize, cellSize);
-      }
-    });
+  renderer.render(engine, {
+    zoom: tool.zoom,
+    pan: tool.pan,
+    showGrid: tool.showGrid,
+    shapePreview: getShapePreview(),
+    lassoPreview: isSelectingLasso ? lassoPoints : null,
+    hoverCell: showBrushCursor
+      ? { gx: hoverGrid!.gx, gy: hoverGrid!.gy, brushSize: tool.brushSize }
+      : null,
   });
 
-  // Floating Selection Layer
-  if (props.floatingSelection) {
-    const fs = props.floatingSelection;
-    ctx.save();
-    // Move to center of floating selection
-    ctx.translate(boardOffsetX + (fs.x + fs.width / 2) * cellSize, boardOffsetY + (fs.y + fs.height / 2) * cellSize);
-    ctx.rotate((fs.rotation * Math.PI) / 180);
-    
-    fs.pixels.forEach((p, i) => {
-      if (p.a > 0) {
-        const x = i % fs.width - fs.width / 2;
-        const y = Math.floor(i / fs.width) - fs.height / 2;
-        ctx.fillStyle = `rgba(${p.r},${p.g},${p.b},${p.a / 255})`;
-        ctx.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
-      }
-    });
-    
-    // Draw Floating Border & Handles
-    ctx.strokeStyle = '#007aff';
-    ctx.lineWidth = 2 / props.zoom;
-    ctx.strokeRect(-fs.width/2 * cellSize, -fs.height/2 * cellSize, fs.width * cellSize, fs.height * cellSize);
-    
-    // Rotation Handle
-    ctx.fillStyle = '#007aff';
-    ctx.beginPath();
-    ctx.arc(0, (-fs.height/2 - 1.5) * cellSize, 6 / props.zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Selection Mask (Blue)
-  if (props.selectionMask.length > 0) {
-    ctx.fillStyle = 'rgba(0, 122, 255, 0.2)';
-    props.selectionMask.forEach((selected, i) => {
-      if (selected) {
-        const x = i % props.canvasData.width;
-        const y = Math.floor(i / props.canvasData.width);
-        ctx.fillRect(boardOffsetX + x * cellSize, boardOffsetY + y * cellSize, cellSize, cellSize);
-      }
-    });
-  }
-
-  // Shape Preview
-  if (isDrawingShape.value) {
-    let previewPixels: { x: number, y: number }[] = [];
-    if (props.currentTool === 'line') previewPixels = getLinePixels(shapeStartPos.value.gx, shapeStartPos.value.gy, currentMouseCoords.value.gx, currentMouseCoords.value.gy);
-    else if (props.currentTool === 'rectangle') previewPixels = getRectPixels(shapeStartPos.value.gx, shapeStartPos.value.gy, currentMouseCoords.value.gx, currentMouseCoords.value.gy);
-    else if (props.currentTool === 'ellipse') previewPixels = getEllipsePixels(shapeStartPos.value.gx, shapeStartPos.value.gy, currentMouseCoords.value.gx, currentMouseCoords.value.gy);
-
-    ctx.fillStyle = props.currentColor + '80';
-    previewPixels.forEach(p => {
-      if (p.x >= 0 && p.x < props.canvasData.width && p.y >= 0 && p.y < props.canvasData.height) {
-        ctx.fillRect(boardOffsetX + p.x * cellSize, boardOffsetY + p.y * cellSize, cellSize, cellSize);
-      }
-    });
-  }
-
-  // Selection Outline (Marching Ants)
-  if (props.selectionRect) {
-    const { x, y, width, height } = props.selectionRect;
-    ctx.save();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 1 / props.zoom;
-    ctx.setLineDash([4 / props.zoom, 4 / props.zoom]);
-    ctx.lineDashOffset = -dashOffset.value / props.zoom;
-    ctx.strokeRect(boardOffsetX + x * cellSize, boardOffsetY + y * cellSize, width * cellSize, height * cellSize);
-    ctx.restore();
-  }
-
-  ctx.restore();
+  // Only animate RAF loop when marching ants are visible
+  renderer.syncAnimationLoop(engine.hasSelection(), drawNow);
 };
 
-const getGridCoords = (screenX: number, screenY: number) => {
-  if (!canvasRef.value) return null;
-  const rect = canvasRef.value.getBoundingClientRect();
-  const cellSize = 20;
-  const worldX = (screenX - (rect.width / 2 + props.pan.x)) / props.zoom;
-  const worldY = (screenY - (rect.height / 2 + props.pan.y)) / props.zoom;
-  const worldW = props.canvasData.width * cellSize;
-  const worldH = props.canvasData.height * cellSize;
-  const gx = Math.floor((worldX - (-worldW / 2)) / cellSize);
-  const gy = Math.floor((worldY - (-worldH / 2)) / cellSize);
-  return { gx, gy };
+const getLocalPos = (e: MouseEvent) => {
+  const rect = canvasRef.value!.getBoundingClientRect();
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
 };
 
 const onMouseDown = (e: MouseEvent) => {
-  if (!canvasRef.value) return;
-  const rect = canvasRef.value.getBoundingClientRect();
-  const x = e.clientX - rect.left, y = e.clientY - rect.top;
-  const coords = getGridCoords(x, y);
-  if (!coords) return;
-  
-  isMouseDown.value = true;
-  lastMousePos.value = { x, y };
+  if (!canvasRef.value || !renderer) return;
+  const engine = project.getEngine();
+  if (!engine.hasCanvas) return;
 
-  if (props.currentTool === 'hand') return;
+  const { x, y } = getLocalPos(e);
+  const { gx, gy } = renderer.screenToGrid(x, y, engine, tool.zoom, tool.pan);
 
-  // Rotation Handle check
-  if (props.floatingSelection) {
-    const fs = props.floatingSelection;
-    const cellSize = 20;
-    const worldW = props.canvasData.width * cellSize, worldH = props.canvasData.height * cellSize;
-    const boardOffsetX = -worldW / 2, boardOffsetY = -worldH / 2;
+  isPointerDown = true;
+  lastScreenPos = { x, y };
+  lastGridPos = { gx, gy };
+  dragStartGrid = { gx, gy };
 
-    // Calc relative screen pos of handle
-    const angleRad = (fs.rotation * Math.PI) / 180;
-    const handleLocalY = (-fs.height / 2 - 1.5) * cellSize;
-    const hx = Math.sin(angleRad) * -handleLocalY;
-    const hy = Math.cos(angleRad) * handleLocalY;
-    
-    const handleWorldX = (fs.x + fs.width / 2) * cellSize + boardOffsetX + hx;
-    const handleWorldY = (fs.y + fs.height / 2) * cellSize + boardOffsetY + hy;
-    
-    const handleScreenX = rect.width / 2 + props.pan.x + handleWorldX * props.zoom;
-    const handleScreenY = rect.height / 2 + props.pan.y + handleWorldY * props.zoom;
-    
-    const dist = Math.sqrt((x - handleScreenX)**2 + (y - handleScreenY)**2);
-    if (dist < 15) {
-      isRotating.value = true;
+  // Middle click or Hand tool -> Pan
+  if (e.button === 1 || tool.currentTool === 'hand') {
+    isPanning = true;
+    return;
+  }
+  if (e.button !== 0) return;
+
+  // Check Floating Selection interactions first
+  if (engine.floatingSelection) {
+    if (renderer.isHitRotationHandle(x, y, engine, tool.zoom, tool.pan)) {
+      isRotatingFloating = true;
       return;
     }
-    
-    // Check if click inside floating box (simple AABB for now)
-    if (coords.gx >= fs.x && coords.gx < fs.x + fs.width && coords.gy >= fs.y && coords.gy < fs.y + fs.height) {
-      emit('update:isMovingSelection', true);
-      selectionStartCoords.value = { gx: coords.gx, gy: coords.gy };
+    const fs = engine.floatingSelection;
+    if (gx >= fs.x && gx < fs.x + fs.width && gy >= fs.y && gy < fs.y + fs.height) {
+      isMovingFloating = true;
       return;
     }
+    // Clicked outside floating selection -> stamp it down automatically
+    project.stampFloatingSelection();
   }
 
-  if (['selection-marquee', 'selection-lasso', 'selection'].includes(props.currentTool)) {
-    const idx = coords.gy * props.canvasData.width + coords.gx;
-    if (props.selectionMask[idx]) {
-      props.onLiftSelection(); // Pick it up!
-      emit('update:isMovingSelection', true);
-      selectionStartCoords.value = { gx: coords.gx, gy: coords.gy };
-      return;
-    }
-    isSelecting.value = true;
-    selectionStartCoords.value = { gx: coords.gx, gy: coords.gy };
-    props.onClearSelection();
+  if (tool.currentTool === 'eyedropper') {
+    project.pickColorAt(gx, gy);
     return;
   }
 
-  if (['line', 'rectangle', 'ellipse'].includes(props.currentTool)) {
-    isDrawingShape.value = true;
-    shapeStartPos.value = { gx: coords.gx, gy: coords.gy };
-    currentMouseCoords.value = { gx: coords.gx, gy: coords.gy };
+  if (tool.currentTool === 'bucket') {
+    project.floodFill(gx, gy);
     return;
   }
 
-  if (props.currentTool === 'bucket') {
-    props.onFloodFill(coords.gx, coords.gy);
+  if (tool.currentTool === 'selection-marquee' || tool.currentTool === 'selection-lasso') {
+    if (engine.isPixelSelected(gx, gy)) {
+      project.liftSelection();
+      isMovingFloating = true;
+      drawNow();
+      return;
+    }
+    project.clearSelection();
+    if (tool.currentTool === 'selection-marquee') {
+      isSelectingMarquee = true;
+      engine.setMarqueeSelection(gx, gy, gx, gy);
+      project.syncMeta();
+    } else {
+      isSelectingLasso = true;
+      lassoPoints = [{ x: gx, y: gy }];
+    }
+    drawNow();
     return;
   }
 
-  paintPixel(x, y);
+  if (tool.currentTool === 'line' || tool.currentTool === 'rectangle' || tool.currentTool === 'ellipse') {
+    isDrawingShape = true;
+    shapeCurrentGrid = { gx, gy };
+    drawNow();
+    return;
+  }
+
+  if (tool.currentTool === 'brush' || tool.currentTool === 'eraser') {
+    engine.beginStroke();
+    isPainting = true;
+    const rgba = tool.currentTool === 'brush' ? hexToRgba(tool.currentColor) : ([0, 0, 0, 0] as const);
+    engine.paintPoint(gx, gy, [rgba[0], rgba[1], rgba[2], rgba[3]], tool.brushSize);
+    drawNow();
+  }
 };
 
 const onMouseMove = (e: MouseEvent) => {
-  if (!isMouseDown.value || !canvasRef.value) return;
-  const rect = canvasRef.value.getBoundingClientRect();
-  const x = e.clientX - rect.left, y = e.clientY - rect.top;
-  const coords = getGridCoords(x, y);
-  if (!coords) return;
+  if (!canvasRef.value || !renderer) return;
+  const engine = project.getEngine();
+  if (!engine.hasCanvas) return;
 
-  if (props.currentTool === 'hand') {
-    emit('update:pan', { x: props.pan.x + (x - lastMousePos.value.x), y: props.pan.y + (y - lastMousePos.value.y) });
-  } else if (isRotating.value && props.floatingSelection) {
-    const fs = props.floatingSelection;
-    const centerX = rect.width / 2 + props.pan.x + (boardOffsetX(fs.x + fs.width/2)) * props.zoom; // Simplified
-    // More accurate rotation calc
-    const dx = x - (rect.width/2 + props.pan.x + ((-props.canvasData.width/2 + fs.x + fs.width/2)*20)*props.zoom);
-    const dy = y - (rect.height/2 + props.pan.y + ((-props.canvasData.height/2 + fs.y + fs.height/2)*20)*props.zoom);
-    const angle = Math.atan2(dx, -dy) * 180 / Math.PI;
-    emit('update:floatingSelection', { ...fs, rotation: angle });
-  } else if (isSelecting.value) {
-    const newMask = Array(props.canvasData.width * props.canvasData.height).fill(false);
-    const minX = Math.min(coords.gx, selectionStartCoords.value.gx), maxX = Math.max(coords.gx, selectionStartCoords.value.gx);
-    const minY = Math.min(coords.gy, selectionStartCoords.value.gy), maxY = Math.max(coords.gy, selectionStartCoords.value.gy);
-    if (props.currentTool === 'selection-marquee' || props.currentTool === 'selection') {
-      for (let gy = minY; gy <= maxY; gy++) for (let gx = minX; gx <= maxX; gx++) if (gx >= 0 && gx < props.canvasData.width && gy >= 0 && gy < props.canvasData.height) newMask[gy * props.canvasData.width + gx] = true;
-      emit('update:selectionMask', newMask);
-      emit('update:selectionRect', { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1, rotation: 0 });
-    } else if (props.currentTool === 'selection-lasso') {
-      const updatedMask = [...props.selectionMask];
-      getLinePixels(selectionStartCoords.value.gx, selectionStartCoords.value.gy, coords.gx, coords.gy).forEach(p => {
-        if (p.x >= 0 && p.x < props.canvasData.width && p.y >= 0 && p.y < props.canvasData.height) updatedMask[p.y * props.canvasData.width + p.x] = true;
-      });
-      emit('update:selectionMask', updatedMask);
-      selectionStartCoords.value = { gx: coords.gx, gy: coords.gy };
+  const { x, y } = getLocalPos(e);
+  const { gx, gy } = renderer.screenToGrid(x, y, engine, tool.zoom, tool.pan);
+
+  const hoverChanged = !hoverGrid || hoverGrid.gx !== gx || hoverGrid.gy !== gy;
+  hoverGrid = { gx, gy };
+
+  if (!isPointerDown) {
+    if (hoverChanged && (tool.currentTool === 'brush' || tool.currentTool === 'eraser')) {
+      drawNow();
     }
-  } else if (props.isMovingSelection && props.floatingSelection) {
-    const dx = coords.gx - selectionStartCoords.value.gx, dy = coords.gy - selectionStartCoords.value.gy;
-    if (dx !== 0 || dy !== 0) {
-      emit('update:floatingSelection', { ...props.floatingSelection, x: props.floatingSelection.x + dx, y: props.floatingSelection.y + dy });
-      selectionStartCoords.value = { gx: coords.gx, gy: coords.gy };
-    }
-  } else if (isDrawingShape.value) {
-    currentMouseCoords.value = { gx: coords.gx, gy: coords.gy };
-  } else {
-    paintPixel(x, y);
+    return;
   }
-  lastMousePos.value = { x, y };
+
+  if (isPanning) {
+    tool.pan = {
+      x: tool.pan.x + (x - lastScreenPos.x),
+      y: tool.pan.y + (y - lastScreenPos.y),
+    };
+    lastScreenPos = { x, y };
+    drawNow();
+    return;
+  }
+
+  if (isRotatingFloating && engine.floatingSelection) {
+    engine.floatingSelection.rotation = renderer.getRotationAngle(x, y, engine, tool.zoom, tool.pan);
+    drawNow();
+    return;
+  }
+
+  if (isMovingFloating && engine.floatingSelection) {
+    const dx = gx - dragStartGrid.gx;
+    const dy = gy - dragStartGrid.gy;
+    if (dx !== 0 || dy !== 0) {
+      engine.floatingSelection.x += dx;
+      engine.floatingSelection.y += dy;
+      dragStartGrid = { gx, gy };
+      drawNow();
+    }
+    return;
+  }
+
+  if (isSelectingMarquee) {
+    engine.setMarqueeSelection(dragStartGrid.gx, dragStartGrid.gy, gx, gy);
+    project.syncMeta();
+    drawNow();
+    return;
+  }
+
+  if (isSelectingLasso) {
+    const last = lassoPoints[lassoPoints.length - 1];
+    if (!last || last.x !== gx || last.y !== gy) {
+      lassoPoints.push({ x: gx, y: gy });
+      drawNow();
+    }
+    return;
+  }
+
+  if (isDrawingShape) {
+    if (shapeCurrentGrid.gx !== gx || shapeCurrentGrid.gy !== gy) {
+      shapeCurrentGrid = { gx, gy };
+      drawNow();
+    }
+    return;
+  }
+
+  if (isPainting) {
+    const rgba = tool.currentTool === 'brush' ? hexToRgba(tool.currentColor) : ([0, 0, 0, 0] as const);
+    engine.paintLine(
+      lastGridPos.gx,
+      lastGridPos.gy,
+      gx,
+      gy,
+      [rgba[0], rgba[1], rgba[2], rgba[3]],
+      tool.brushSize,
+    );
+    lastGridPos = { gx, gy };
+    drawNow();
+  }
+
+  lastScreenPos = { x, y };
 };
 
-const boardOffsetX = (gx: number) => (-props.canvasData.width * 20 / 2) + gx * 20;
-const boardOffsetY = (gy: number) => (-props.canvasData.height * 20 / 2) + gy * 20;
+const finishPointerInteraction = () => {
+  if (!isPointerDown) return;
+  const engine = project.getEngine();
 
-const onMouseUp = () => {
-  isMouseDown.value = false;
-  isSelecting.value = false;
-  isRotating.value = false;
-  emit('update:isMovingSelection', false);
-  if (isDrawingShape.value) {
-    let finalPixels: { x: number, y: number }[] = [];
-    if (props.currentTool === 'line') finalPixels = getLinePixels(shapeStartPos.value.gx, shapeStartPos.value.gy, currentMouseCoords.value.gx, currentMouseCoords.value.gy);
-    else if (props.currentTool === 'rectangle') finalPixels = getRectPixels(shapeStartPos.value.gx, shapeStartPos.value.gy, currentMouseCoords.value.gx, currentMouseCoords.value.gy);
-    else if (props.currentTool === 'ellipse') finalPixels = getEllipsePixels(shapeStartPos.value.gx, shapeStartPos.value.gy, currentMouseCoords.value.gx, currentMouseCoords.value.gy);
-    
-    const idx = props.canvasData.layers.findIndex(l => l.id === props.activeLayerId);
-    if (idx !== -1 && finalPixels.length > 0) {
-      const newData = { ...props.canvasData };
-      const layer = { ...newData.layers[idx], pixels: [...newData.layers[idx].pixels] };
-      const color = hexToRgba(props.currentColor);
-      finalPixels.forEach(p => { if (p.x >= 0 && p.x < props.canvasData.width && p.y >= 0 && p.y < props.canvasData.height) layer.pixels[p.y * props.canvasData.width + p.x] = color; });
-      newData.layers[idx] = layer;
-      emit('update:canvasData', newData);
-      props.onSaveHistory();
-    }
-    isDrawingShape.value = false;
+  if (isPainting) {
+    project.commitStroke();
   }
+
+  if (isSelectingLasso && lassoPoints.length > 0) {
+    engine.setLassoSelection(lassoPoints);
+    lassoPoints = [];
+    project.syncMeta();
+  }
+
+  if (isDrawingShape) {
+    const preview = getShapePreview();
+    if (preview) {
+      project.drawShape(preview.pixels);
+    }
+  }
+
+  isPointerDown = false;
+  isPanning = false;
+  isPainting = false;
+  isSelectingMarquee = false;
+  isSelectingLasso = false;
+  isMovingFloating = false;
+  isRotatingFloating = false;
+  isDrawingShape = false;
+
+  drawNow();
+};
+
+const onMouseLeave = () => {
+  hoverGrid = null;
+  finishPointerInteraction();
+  drawNow();
 };
 
 const onWheel = (e: WheelEvent) => {
   e.preventDefault();
+  if (!canvasRef.value) return;
   const factor = e.deltaY > 0 ? 0.9 : 1.1;
-  const newZoom = Math.max(0.1, Math.min(props.zoom * factor, 50));
-  if (newZoom !== props.zoom && canvasRef.value) {
+  const newZoom = Math.max(0.15, Math.min(tool.zoom * factor, 40));
+  if (newZoom !== tool.zoom) {
     const rect = canvasRef.value.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left, mouseY = e.clientY - rect.top;
-    const dx = (mouseX - (rect.width / 2 + props.pan.x)) / props.zoom;
-    const dy = (mouseY - (rect.height / 2 + props.pan.y)) / props.zoom;
-    emit('update:zoom', newZoom);
-    emit('update:pan', { x: mouseX - rect.width / 2 - dx * newZoom, y: mouseY - rect.height / 2 - dy * newZoom });
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+    const dx = (mouseX - (rect.width / 2 + tool.pan.x)) / tool.zoom;
+    const dy = (mouseY - (rect.height / 2 + tool.pan.y)) / tool.zoom;
+    tool.zoom = newZoom;
+    tool.pan = {
+      x: mouseX - rect.width / 2 - dx * newZoom,
+      y: mouseY - rect.height / 2 - dy * newZoom,
+    };
+    drawNow();
   }
 };
 
-const paintPixel = (screenX: number, screenY: number) => {
-  const coords = getGridCoords(screenX, screenY);
-  if (!coords) return;
-  const activeLayerIndex = props.canvasData.layers.findIndex(l => l.id === props.activeLayerId);
-  const activeLayer = props.canvasData.layers[activeLayerIndex];
-  if (!activeLayer || activeLayer.locked || !activeLayer.visible) return;
-  if (coords.gx >= 0 && coords.gx < props.canvasData.width && coords.gy >= 0 && coords.gy < props.canvasData.height) {
-    const newData = { ...props.canvasData };
-    newData.layers = [...newData.layers];
-    const newActiveLayer = { ...activeLayer, pixels: [...activeLayer.pixels] };
-    const index = coords.gy * props.canvasData.width + coords.gx;
-    const newColor = props.currentTool === 'brush' ? hexToRgba(props.currentColor) : { r: 0, g: 0, b: 0, a: 0 };
-    if (!colorsMatch(newActiveLayer.pixels[index], newColor)) {
-      newActiveLayer.pixels[index] = newColor;
-      newData.layers[activeLayerIndex] = newActiveLayer;
-      emit('update:canvasData', newData);
-      hasChangedPixels.value = true;
-    }
-  }
-};
-const colorsMatch = (c1: PixelColor, c2: PixelColor) => c1.r === c2.r && c1.g === c2.g && c1.b === c2.b && c1.a === c2.a;
+watch(
+  () => [project.renderVersion, tool.zoom, tool.pan.x, tool.pan.y, tool.showGrid, tool.brushSize],
+  () => drawNow(),
+);
 
-const updateSize = () => {
+onMounted(() => {
   if (!canvasRef.value || !containerRef.value) return;
-  const rect = containerRef.value.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  canvasRef.value.width = rect.width * dpr;
-  canvasRef.value.height = rect.height * dpr;
-};
+  renderer = new CanvasRenderer(canvasRef.value);
 
-const animate = () => {
-  dashOffset.value = (dashOffset.value + 0.3) % 8;
-  draw();
-  animationFrame = requestAnimationFrame(animate);
-};
+  const updateSize = () => {
+    if (!containerRef.value || !renderer) return;
+    const rect = containerRef.value.getBoundingClientRect();
+    renderer.resize(rect.width, rect.height);
+    drawNow();
+  };
 
-onMounted(() => { updateSize(); window.addEventListener('resize', updateSize); animate(); });
-onUnmounted(() => { window.removeEventListener('resize', updateSize); cancelAnimationFrame(animationFrame); });
+  updateSize();
+  resizeObserver = new ResizeObserver(updateSize);
+  resizeObserver.observe(containerRef.value);
+});
+
+onUnmounted(() => {
+  resizeObserver?.disconnect();
+  renderer?.dispose();
+});
 </script>
 
 <template>
-  <main ref="containerRef" class="canvas-area" @wheel="onWheel">
-    <canvas ref="canvasRef" @mousedown="onMouseDown" @mousemove="onMouseMove" @mouseup="onMouseUp" @mouseleave="onMouseUp"></canvas>
+  <main
+    ref="containerRef"
+    class="relative flex-1 overflow-hidden bg-surface-950"
+    @wheel.prevent="onWheel"
+  >
+    <canvas
+      ref="canvasRef"
+      class="block h-full w-full"
+      :class="tool.currentTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'"
+      @mousedown="onMouseDown"
+      @mousemove="onMouseMove"
+      @mouseup="finishPointerInteraction"
+      @mouseleave="onMouseLeave"
+    />
   </main>
 </template>
-
-<style scoped>
-.canvas-area { flex: 1; background-color: #1a1a1a; overflow: hidden; position: relative; }
-canvas { width: 100%; height: 100%; cursor: crosshair; }
-</style>

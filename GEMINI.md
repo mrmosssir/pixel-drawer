@@ -1,66 +1,59 @@
-# Pixel Drawer Project Documentation
+# Pixel Drawer Project Documentation (v0.2)
 
 ## 1. Project Overview (專案概述)
 
-Pixel Drawer 是一款基於 **Tauri v2** 與 **Vue 3** 構建的專業級像素繪圖桌面應用程式。本專案結合了 Rust 後端的高效檔案處理與 Vue 3 前端的現代化 UI 架構，提供流暢、跨平台且符合專業創作習慣的像素藝術環境。
+Pixel Drawer 是一款基於 **Tauri v2**、**Rust** 與 **Vue 3** 構建的桌面級 **AI 遊戲角色 Sprite 生產與像素畫編輯工具**。本專案以「AI 生成遊戲角色與 4 方向素材 → 本地即時像素化校正 → 專業像素畫微調」為核心工作流，結合 Rust 原生影像處理效能與現代化前端編輯體驗。
 
-## 2. Requirements Specifications (需求規格)
+## 2. Tech Stack (技術棧)
 
-### 2.1 Core Features (核心功能)
-*   **Drawing Tools**:
-    *   **Brush (筆刷)**：精準像素塗鴉。
-    *   **Eraser (橡皮擦)**：透明化像素處理。
-    *   **Bucket Fill (油漆桶)**：基於 Flood Fill 演算法的封閉區域快速填充。
-    *   **Hand Tool (移動)**：自由平移畫布檢視。
-    *   **Selection Tools (選區系統)**:
-        *   **Marquee Selection**: 矩形區域選取。
-        *   **Lasso Selection**: 像畫筆一樣塗抹不規則選區。
-        *   **Floating Layer**: 選中移動或貼上時進入浮動狀態，不即時覆蓋原始畫布。
-        *   **Transformation**: 支援自由旋轉（任意角度）、水平/垂直翻轉。
-        *   **Commit/Discard**: 具備確認（Stamp）與取消機制。
-    *   **Shape Tools**: 支援直線、矩形、圓形 preview 渲染。
-*   **AI Integration (AI 整合)**:
-    *   **Text to Pixel Art**: 支援透過文字描述生成像素畫。
-    *   **Multi-Angle 4-Way Generation**: 
-        *   支援將文字描述擴展為完整的 4 方向圖層（Front, Back, Left, Right）。
-        *   實作 **Spatial Slicing (空間等分切片)** 演算法，將 AI 產出的「三聯畫 (Triptych)」自動提取為獨立視角。
-        *   **Smart Mirroring**: 自動透過水平翻轉側向視角，確保視角一致性。
-    *   **Multi-Engine Support**: 
-        *   **Google Gemini**: 3.1 Flash（需 API Key）。
-        *   **Hugging Face**: 支援 Fal-ai Qwen-Image 與 SDXL（需 Token）。
-        *   **Pollinations.ai**: 免金鑰預設引擎。
-*   **Layer System (圖層系統)**:
-    *   支援多圖層疊加、隱藏、鎖定與排序調整。
-*   **History & Safety (撤銷與安全)**:
-    *   **History**: 支援最高 **50 步** 的快照式撤銷重做。
+* **Desktop & Backend**: Tauri v2, Rust (2021), `tokio`, `reqwest` (async + rustls), `image`, `flate2`, `tauri-plugin-dialog`
+* **Frontend**: Vue 3.5, TypeScript 5.7, Vite 6, Pinia 3, Tailwind CSS v4, Lucide Icons (`lucide-vue-next`)
+* **Type Checking**: `vue-tsc` v2 (`npm run typecheck` / `npm run build`)
 
-## 3. Technical Architecture (技術架構)
+## 3. Architecture (系統架構)
 
-### 3.1 AI 4-Way Generation Logic (4 方向生成邏輯)
-*   **Spatial Slicing (空間等分切片)**：為應對 AI 生成佈局不穩定的問題，捨棄了傳統的 Blob Detection，改用空間切片邏輯。系統先計算內容總邊框，再強制水平三等分（Front, Side, Back），有效解決肢體殘缺或黏連問題。
-*   **Triptych Prompts**: 採用三聯畫導向指令，強制要求 AI 在三個獨立垂直面板（Vertical Panels）中產出正交視角，並嚴格限制數量為 3。
+### 3.1 Hybrid Split Architecture (前後端職責分離)
+* **前端高頻互動引擎**（[src/engine/CanvasEngine.ts](file:///Users/egbert_hou/Documents/Repository/pixel-drawer/src/engine/CanvasEngine.ts)、[src/engine/CanvasRenderer.ts](file:///Users/egbert_hou/Documents/Repository/pixel-drawer/src/engine/CanvasRenderer.ts)）：
+  * 像素資料以非響應式的 **`Uint8ClampedArray`**（每像素 4 bytes RGBA）儲存於 Vue Reactive Proxy 之外，避免大量物件 Proxy 效能耗損。
+  * 每圖層快取獨立 `<canvas>`，搭配 `CanvasPattern` 棋盤格與事件驅動按需重繪（閒置 0% CPU，僅在選區虛線流動時啟用 RAF）。
+  * **區域差異式 Undo/Redo**：最高支援 100 步，僅記錄受影響圖層的最小變動矩形 `ImageData` 或結構快照。
+* **Pinia 狀態分層**（`src/stores/`）：
+  * `projectStore.ts`：包裝 `CanvasEngine`，僅對 Vue 暴露輕量 metadata（尺寸、圖層清單、髒標記、renderVersion）與檔案/AI IPC 呼叫。
+  * `toolStore.ts`：工具、筆刷尺寸、色盤、格線開關、縮放與平移。
+  * `uiStore.ts`：Modal 狀態、OS 偵測、AI 進度與待校正原圖佇列。
+* **Rust 後端模組化**（`src-tauri/src/`）：
+  * `models.rs`：統一 `#[serde(rename_all = "camelCase")]` 資料契約，圖層像素透過 Base64 原始 RGBA bytes 傳輸。
+  * `io.rs`：`.pdr` v2 專案檔讀寫（gzip 壓縮 JSON + 每圖層無損 PNG）、PNG 縮放匯出、本地圖片讀取。
+  * `imaging.rs`：Porter-Duff 圖層合成、智慧四角取樣去背、形狀保留下採樣（Crisp Area / Nearest）、Median Cut 調色盤量化、腳底基準線對齊與 1px 深色外框描邊。
+  * `ai.rs`：純 Hugging Face Router 非同步呼叫層（支援 `fal-ai` queue polling + `response_url` 與 `hf-inference`）。
+  * `menu.rs`：macOS 原生系統選單與事件派發。
 
-### 3.2 Selection & Transformation Logic (選取與變形邏輯)
-*   **Selection Mask**: 使用布林陣列記錄每個像素的選取狀態，支援不規則選區。
-*   **Floating Selection**: 引入浮動層機制。當執行 Lift (提取) 或 Paste (貼上) 時，像素暫存在獨立狀態中。
-*   **Nearest Neighbor Rotation**: 使用最近鄰插值演算法處理自由旋轉後的像素重新映射，確保像素邊緣銳利。
-*   **Transformation Handles**: 在 Canvas 上渲染旋轉把手，實現直覺的互動操作。
+### 3.2 AI Sprite Pipeline (兩階段 AI 生成與像素化管線)
+1. **模型策略（Hugging Face Qwen 專屬）**：
+   * **Text-to-Image**：預設 `fal-ai/qwen-image-2512`（可於設定中自訂 Model ID，亦相容 `Qwen/Qwen-Image-2.1` 等 HF 模型）。
+   * **Image-to-Image / 4-Way Turnaround**：預設 `fal-ai/qwen-image-edit-2511`。
+   * **分步角色一致性生成**：4 方向模式先產出單一置中正面（Front）角色，再以正面圖作為參考呼叫 `qwen-image-edit-2511` 分別生成側面（Left）與背面（Back），最後自動水平鏡像產出右側（Right），徹底避免三聯畫盲切錯位問題。
+   * 內建 5 種遊戲素材風格 Prompt 模板（`16-Bit RPG`、`Platformer`、`Chibi`、`Item/Icon`、`Custom`）。
+2. **Post-Process Studio（本地即時校正工作台）**（[src/components/AiPostProcessModal.vue](file:///Users/egbert_hou/Documents/Repository/pixel-drawer/src/components/AiPostProcessModal.vue)）：
+   * AI 生成或匯入本地圖片後，會先進入校正工作台並排檢視原圖與像素結果。
+   * 透過 Rust `process_raw_sprites` 本地即時調整：目標網格尺寸、智慧去背開關與容差、Median Cut 調色盤色數（8~64 色或全彩）、下採樣演算法、1px 外框描邊、縮放填滿比例與 4 方向循環預覽，不消耗額外 AI 額度。
 
-### 3.3 UI Logic
-*   **Settings & Validation**: 獨立的模型設定彈窗，針對 Gemini 與 Hugging Face 實作了 API Key 驗證攔截，確保使用者在未配置金鑰時無法啟動付費/限額引擎。
+### 3.3 Core Editor Features (核心繪圖工具)
+* **繪圖工具**：筆刷（Bresenham 連續插值 + 1~4px 尺寸）、橡皮擦、吸色器（Eyedropper）、油漆桶（Flood Fill）、直線/矩形/橢圓即時預覽、手掌平移。
+* **選區與變形**：矩形選區（Marquee）、真多邊形填充套索（Lasso）、浮動圖層（提取/移動/自由旋轉/90° 旋轉/水平與垂直翻轉/Enter 確認/Esc 還原取消）、複製貼上與刪除。
+* **圖層系統**：即時圖層縮圖預覽、雙擊改名、透明度滑桿、顯示/隱藏、鎖定、複製、排序、清空與新增/刪除。
+* **檔案系統**：`.pdr` v2 壓縮專案檔（支援 `Cmd/Ctrl+S` 原檔儲存與 `Cmd/Ctrl+Shift+S` 另存新檔）、自訂倍數 PNG 無損匯出（Nearest Neighbor）。
 
-## 4. Known Issues & Remaining Challenges (已知問題與挑戰)
-*   **AI 佈局偏移**：若 AI 未嚴格遵守三面板排版，切片後的角色可能會略微偏離中心。
-*   **旋轉鋸齒**：雖然使用 Nearest Neighbor，但在非 90 度倍數旋轉時，像素藝術的形態會發生結構性改變（此為像素繪圖之必然特性）。
+## 4. Development Standards (開發規範)
 
-## 5. Development Standards (開發規範)
+### 4.1 Commands
+* **安裝前端依賴**：`npm install`
+* **開發啟動**：`cargo tauri dev`
+* **前端型別檢查與打包**：`npm run build`（執行 `vue-tsc --noEmit && vite build`）
+* **後端編譯檢查**：`cargo check`（於專案根目錄執行）
 
-### 5.1 Commands
-*   **初始化**: `npm install`
-*   **開發啟動**: `cargo tauri dev`
-*   **編譯檢查**: `cd src-tauri && cargo check`
-
-## 6. Future Roadmap (未來規劃)
-*   [ ] **圖層混合模式 (Blending Modes)**。
-*   [ ] **動畫預覽面板**（循環播放 4 方向圖層）。
-*   [ ] **手動切圖校正工具**。
+## 5. Future Roadmap (未來規劃)
+* [ ] **Sprite Sheet 匯出**：將 4 方向或多圖層匯出為橫條/網格 PNG + JSON metadata（適用 Unity / Godot / Phaser）。
+* [ ] **動畫預覽與影格時間軸**：在編輯器內直接循環播放走路/待機動畫與洋蔥皮（Onion Skinning）。
+* [ ] **對稱繪圖（Mirror Drawing）**與自訂調色盤匯入/匯出（`.pal` / `.hex`）。
+* [ ] **圖層混合模式（Blending Modes）**。

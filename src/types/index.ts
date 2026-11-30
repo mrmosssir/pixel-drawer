@@ -1,23 +1,46 @@
-export interface PixelColor {
-  r: number;
-  g: number;
-  b: number;
-  a: number;
-}
+export type RGBA = [number, number, number, number];
 
-export interface Layer {
+export interface LayerMeta {
   id: string;
   name: string;
   visible: boolean;
   locked: boolean;
-  pixels: PixelColor[];
+  opacity: number; // 0.0 to 1.0
 }
 
-export interface CanvasData {
+export interface LayerPayload extends LayerMeta {
+  dataBase64: string;
+}
+
+export interface ProjectPayload {
   width: number;
   height: number;
   pixelScale: number;
-  layers: Layer[];
+  layers: LayerPayload[];
+}
+
+export interface RawSpriteView {
+  name: string;
+  imageBase64: string;
+  mirrorName?: string | null;
+}
+
+export interface PixelProcessOptions {
+  targetWidth: number;
+  targetHeight: number;
+  pixelScale: number;
+  removeBg: boolean;
+  bgTolerance: number;
+  edgeClean: number;
+  colorCount: number;
+  downsampleMode: 'crisp' | 'nearest' | 'area';
+  autoOutline: boolean;
+  fillRatio: number;
+}
+
+export interface AiProgressEvent {
+  progress: number;
+  status: string;
 }
 
 export interface SelectionRect {
@@ -25,22 +48,35 @@ export interface SelectionRect {
   y: number;
   width: number;
   height: number;
-  rotation: number; // In degrees
 }
 
 export interface FloatingSelection {
-  pixels: PixelColor[];
+  data: Uint8ClampedArray;
   width: number;
   height: number;
   x: number;
   y: number;
-  rotation: number;
+  rotation: number; // degrees
+  originLayerId: string;
+  liftedOriginalLayerData?: Uint8ClampedArray;
 }
 
 export interface ClipboardData {
   width: number;
   height: number;
-  pixels: PixelColor[];
+  data: Uint8ClampedArray;
 }
 
-export type Tool = 'brush' | 'eraser' | 'hand' | 'bucket' | 'selection-marquee' | 'selection-lasso' | 'line' | 'rectangle' | 'ellipse' | 'selection';
+export type Tool =
+  | 'brush'
+  | 'eraser'
+  | 'eyedropper'
+  | 'bucket'
+  | 'line'
+  | 'rectangle'
+  | 'ellipse'
+  | 'selection-marquee'
+  | 'selection-lasso'
+  | 'hand';
+
+export type StylePreset = 'rpg-16bit' | 'platformer' | 'chibi' | 'item-icon' | 'raw';
